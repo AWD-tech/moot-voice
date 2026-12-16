@@ -38,6 +38,14 @@ extension PhonePlanTests {
     let words = "find nasa's instagram and scroll and like first 10 posts"
     let expected = ProfileTask(handle:"nasa",count:10)
     XCTAssertEqual(ProfileTask.parse(words), expected)
+    for phrase in ["Open NASA on Instagram and like the first ten posts",
+                   "Find NASA's Instagram and scroll and like the first ten posts"] {
+      XCTAssertNil(LiveCommand.parse(phrase, current: .instagram))
+      XCTAssertEqual(ProfileTask.parse(phrase), expected)
+      XCTAssertNil(ProfileTask.parse(phrase + " and comment"))
+      XCTAssertNil(ProfileTask.parse(phrase.replacingOccurrences(of: "ten", with: "eleven")))
+    }
+    XCTAssertEqual(ProfileTask.parse("Open NASA on Instagram and like the first three posts")?.count, 3)
     XCTAssertEqual(ProfileTask.parse("Find NASA’s Instagram and like the first 10 posts."),expected)
     XCTAssertEqual(expected.link?.absoluteString, "https://www.instagram.com/nasa/")
     XCTAssertEqual(ProfileTask.parse("Find @NASA on Instagram")?.count,0)

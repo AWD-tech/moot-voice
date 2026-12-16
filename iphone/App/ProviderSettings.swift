@@ -8,7 +8,7 @@ struct ProviderSettings: View {
   @State private var invalid = false
   var body: some View {
     Section {
-      if model.directActions {
+      if AutomationProvider.chatGPT { Label("ChatGPT · Mac session", systemImage: "checkmark.circle") } else if model.directActions {
         Label("OpenRouter · Free models", systemImage: "checkmark.circle")
         Button("Disconnect OpenRouter", role: .destructive) {
           AutomationProvider.disconnect()
@@ -29,7 +29,7 @@ struct ProviderSettings: View {
     } header: {
       Text("Background actions")
     } footer: {
-      Text("Free models only. Sends the action request, a matching X caption or text from a screenshot you request. The key stays in this iPhone’s Keychain. Other voices can trigger actions.")
+      Text(AutomationProvider.chatGPT ? "This session uses ChatGPT through Codex on your Mac for public Instagram profile checks." : "Free models only. Sends the action request, a matching X caption or text from a screenshot you request. The key stays in this iPhone’s Keychain. Other voices can trigger actions.")
     }
     Section {
       Picker("Provider", selection: $model.provider) {

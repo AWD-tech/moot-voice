@@ -35,7 +35,7 @@ enum CalculatorTrial {
     if params?["profile"]?.stringValue == "check" {
       guard let task = try? JSONDecoder().decode(ProfileTask.self, from: data) else { return receipt("blocked") }
       let proof = params?["proof"]?.stringValue.flatMap(UUID.init(uuidString:))
-      return ProfileTrial.run(task, owner: sessionID, proof: proof, authorized: authorized)
+      return ProfileTrial.run(task, owner: sessionID, proof: proof, visible: params?["visibleProfile"]?.stringValue, authorized: authorized)
     }
     if let live = params?["live"]?.stringValue {
       guard let id = UUID(uuidString: live),

@@ -121,6 +121,8 @@ private final class DemoMovie: Transferable, Sendable {
       switch hint {
       case .app(let name): return DeviceApp(rawValue: name).map(LearnedStep.show)
       case .page(let name): return DeviceCommand.Page(rawValue: name).map(LearnedStep.clock)
+      case .instagramScroll: return .instagramScroll
+      case .swipe(let up): return .swipe(up: up)
       }
     }
   }

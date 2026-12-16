@@ -7,6 +7,14 @@ final class DemoFramesTests: XCTestCase {
   }
   private let clock = ["World Clock", "Alarms", "Stopwatch", "Timers"]
 
+  func testUnnamedAppMovement() {
+    var scan = DemoFrames()
+    for y in [0.2, 0.4, 0.55, 0.55, 0.30] {
+      scan.append([.init(text: "First row", y: y), .init(text: "Second row", y: y+0.1)])
+    }
+    XCTAssertEqual(scan.steps, [.swipe(up:true), .swipe(up:false)])
+  }
+
   func testStableChangesOnly() {
     var scan = DemoFrames()
     let messages = frame(["Messages", "Edit", "Open Safari", "Send this now"])

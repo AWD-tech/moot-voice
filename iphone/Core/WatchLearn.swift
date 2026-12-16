@@ -6,6 +6,8 @@ enum LearnedBehavior<App: Codable & Equatable, Page: Codable & Equatable>: Codab
   case tasks, newTask, appendNote, reply, calendar
   case show(App)
   case clock(Page)
+  case instagramScroll
+  case swipe(up: Bool)
 }
 
 struct LearnedRoutine<Step: Codable & Equatable>: Codable, Equatable, Identifiable {

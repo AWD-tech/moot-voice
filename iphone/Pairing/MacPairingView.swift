@@ -12,6 +12,9 @@ struct MacPairingView: View {
     @State private var tailscale = false
     @State private var address = ""
     @State private var port = ""
+    #if os(macOS) || DEBUG
+    @State private var usedLaunchAddress = false
+    #endif
 
     var body: some View {
         Form {
@@ -109,6 +112,23 @@ struct MacPairingView: View {
         .formStyle(.grouped)
         .navigationTitle("Mac companion")
         .onAppear {
+            #if os(macOS) || DEBUG
+            let args = ProcessInfo.processInfo.arguments
+            if !usedLaunchAddress, let i = args.firstIndex(of: "--pair-tailscale"),
+               args.indices.contains(i + 1), let target = TailnetAddress(args[i + 1]) {
+                usedLaunchAddress = true
+                tailscale = true
+                address = target.text
+                #if os(macOS)
+                link.start(tailscale: true, address: address)
+                #else
+                guard args.indices.contains(i + 2), TailnetAddress.port(args[i + 2]) != nil else { return }
+                port = args[i + 2]
+                link.start(tailscale: true, address: address, port: port)
+                #endif
+                return
+            }
+            #endif
             if let peer = TailnetAddress(savedPeer) {
                 tailscale = true
                 address = peer.text
@@ -142,7 +162,10 @@ struct MacPairingView: View {
         #endif
         .onChange(of: link.phase) { _, phase in
             if phase == .paired && tailscale, let peer = TailnetAddress(address) { savedPeer = peer.text }
-            if phase == .idle { draft = ""; address = tailscale ? savedPeer : ""; port = "" }
+            // Retry with the same fields while this screen stays open. Only a
+            // confirmed address is saved, and the port belongs to this listener.
+            if phase == .idle { draft = "" }
+            if phase == .paired { port = "" }
         }
     }
 

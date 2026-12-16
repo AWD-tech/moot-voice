@@ -1,0 +1,20 @@
+#!/bin/bash
+# Supervise startup only. Never send a command, replay a gesture or override Stop.
+set -eu
+if [[ $# != 1 || -z "$1" ]]; then echo "Usage: $0 DEVICE" >&2; exit 2; fi
+umask 077
+log=$(mktemp "${TMPDIR:-/tmp}/moot-start.XXXXXXXX")
+trap 'rm -f "$log"' EXIT
+trap 'exit 130' INT TERM HUP
+delay=1
+while :; do
+  echo "Starting Moot Trial. Press Ctrl-C to stop."
+  xcrun devicectl device process launch --device "$1" --console org.mootvoice.ictrl.uitests.xctrunner 2>&1 | tee "$log"
+  status=${PIPESTATUS[0]}
+  if grep -q 'bootstrap OK' "$log" || ! grep -q 'Failed to background test runner within' "$log"; then
+    exit "$status"
+  fi
+  echo "iOS failed to start the helper. Retrying in ${delay}s."
+  sleep "$delay"
+  if ((delay < 16)); then delay=$((delay*2)); fi
+done

@@ -2,7 +2,9 @@ import Foundation
 
 /// Only fixed screen labels survive a frame. Coordinates use Vision's bottom-left origin.
 struct DemoFrames {
-  enum Hint: Equatable { case app(String), page(String) }
+  enum Hint: Equatable { case app(String), page(String), instagramScroll, swipe(up: Bool) }
+  private var lastPositions = [Int: CGFloat]()
+  private var moving = false
   struct Label {
     let text: String
     let y: CGFloat
@@ -14,6 +16,26 @@ struct DemoFrames {
   mutating func append(_ labels: [Label]) {
     let candidate = Self.screen(labels)
     defer { previous = candidate }
+    if candidate == previous {
+      var current = [Int: CGFloat]()
+      for label in labels where label.y > 0.08 && label.y < 0.84 && label.text.count >= 4 {
+        current[label.text.lowercased().hashValue] = label.y
+      }
+      let shifts = current.compactMap { key, y in lastPositions[key].map { y - $0 } }
+      let up = shifts.contains { d in d > 0.09 && shifts.filter { abs($0-d) < 0.025 }.count >= 2 }
+      let down = shifts.contains { d in d < -0.09 && shifts.filter { abs($0-d) < 0.025 }.count >= 2 }
+      defer { lastPositions = current; moving = up || down }
+      if up != down, !moving {
+        guard steps.count < 16 else { overflow = true; return }
+        steps.append(up && candidate == .app("Instagram") ? .instagramScroll : .swipe(up: up))
+        return
+      }
+      if case .swipe = steps.last { return }
+      if steps.last == .instagramScroll && previous == candidate { return }
+    } else {
+      lastPositions = [:]
+      moving = false
+    }
     guard let candidate, previous == candidate, steps.last != candidate else { return }
     guard steps.count < 16 else { overflow = true; return }
     steps.append(candidate)
@@ -27,6 +49,10 @@ struct DemoFrames {
     let bottom = Set(cleaned.filter { $0.y < 0.16 }.map(\.text))
     let all = Set(cleaned.map(\.text))
     var candidates: [Hint] = []
+    if top.contains("instagram") || (top.contains("posts") && all.contains("follow") &&
+       (all.contains("view insights") || all.contains(where: { $0.hasPrefix("liked by ") }))) {
+      candidates.append(.app("Instagram"))
+    }
     let clock = ["World Clock", "Alarms", "Stopwatch", "Timers"]
     if clock.filter({ bottom.contains($0.lowercased()) }).count >= 3 {
       var pages = clock.filter { top.contains($0.lowercased()) }

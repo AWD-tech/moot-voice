@@ -10,7 +10,36 @@ enum AutomationProvider {
      kSecAttrAccount as String: "openrouter-free",
      kSecAttrSynchronizable as String: false]
   }
+  static var chatGPT: Bool {
+    #if DEBUG && os(iOS) && !MOOT_SMOKE
+    let defaults = UserDefaults.standard
+    if ProcessInfo.processInfo.arguments.contains("--moot-chatgpt") {
+      defaults.set(true, forKey: "useChatGPTForProfiles")
+    }
+    return defaults.bool(forKey: "useChatGPTForProfiles")
+    #else
+    false
+    #endif
+  }
+  static func profile(_ handle: String, header: String?) async throws -> Bool {
+    guard chatGPT else { throw URLError(.unsupportedURL) }
+    let nonce = UUID().uuidString
+    let request = URL.cachesDirectory.appending(path: "moot-chatgpt.json")
+    let reply = URL.cachesDirectory.appending(path: "moot-reply-\(nonce).json")
+    defer { try? FileManager.default.removeItem(at: request); try? FileManager.default.removeItem(at: reply) }
+    let payload: [String:Any] = ["nonce":nonce, "handle":handle, "header":header ?? "", "time":Date().timeIntervalSince1970]
+    try JSONSerialization.data(withJSONObject:payload).write(to:request, options:[.atomic,.completeFileProtection])
+    for _ in 0..<140 {
+      try await Task.sleep(for:.milliseconds(250))
+      if let bytes = try? Data(contentsOf: reply), bytes.count < 256,
+         let obj = try? JSONDecoder().decode([String:String].self, from:bytes), obj["nonce"] == nonce {
+        return obj["answer"] == "1"
+      }
+    }
+    throw URLError(.timedOut)
+  }
   static func read() -> String? {
+    if chatGPT { return nil }
     #if MOOT_SMOKE || targetEnvironment(macCatalyst)
     return nil
     #else

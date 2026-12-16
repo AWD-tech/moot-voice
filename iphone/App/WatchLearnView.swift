@@ -7,6 +7,7 @@ extension LearnedBehavior where App == DeviceApp, Page == DeviceCommand.Page {
     switch self {
     case .show(let app): .show(app)
     case .clock(let page): .clock(page)
+    case .instagramScroll: .instagramScroll
     default: nil
     }
   }
@@ -19,6 +20,8 @@ extension LearnedBehavior where App == DeviceApp, Page == DeviceCommand.Page {
     case .calendar: "Review a new calendar event"
     case .show(let app): "Open " + app.rawValue
     case .clock(let page): "Show " + page.rawValue + " in Clock"
+    case .instagramScroll: "Scroll down in Instagram"
+    case .swipe(let up): up ? "Swipe up · manual" : "Swipe down · manual"
     }
   }
 }

@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Relay up to two fresh Moot profile judgements to the paired phone."""
+import argparse
+import base64
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+import uuid
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("device")
+    parser.add_argument("handle")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[a-z0-9_]{1,30}", args.handle):
+        parser.error("invalid handle")
+    end = time.monotonic() + 180
+    print("Moot ChatGPT relay ready", flush=True)
+    answers = {}
+    sent = set()
+
+    def copy(direction, source, destination):
+        cmd = ["xcrun", "devicectl", "device", "copy", direction, "--device", args.device,
+               "--domain-type", "appDataContainer", "--domain-identifier", "org.mootvoice.mobile",
+               "--source", str(source), "--destination", str(destination), "--quiet"]
+        return subprocess.run(cmd, capture_output=True, timeout=min(5, end - time.monotonic())).returncode == 0
+
+    while len(sent) < 2 and time.monotonic() < end:
+        tick = time.monotonic()
+        try:
+            with tempfile.TemporaryDirectory(prefix="moot-device-") as tmp:
+                path = Path(tmp) / "request.json"
+                if not copy("from", "Library/Caches/moot-chatgpt.json", path) or path.stat().st_size > 46000:
+                    continue
+                req = json.loads(path.read_bytes())
+                if not isinstance(req, dict) or req.get("handle") != args.handle:
+                    continue
+                nonce = req.get("nonce")
+                if not isinstance(nonce, str) or str(uuid.UUID(nonce)) != nonce.lower():
+                    continue
+                stamp = req.get("time")
+                if type(stamp) not in (int, float) or not -2 <= time.time() - stamp <= 32:
+                    continue
+                key = nonce.lower()
+                if key in sent:
+                    continue
+                if key not in answers:
+                    cmd = [str(Path(__file__).resolve().with_name("chatgpt-profile")), args.handle]
+                    header = req.get("header", "")
+                    if not isinstance(header, str):
+                        continue
+                    if header:
+                        crop = Path(tmp) / "header.jpg"
+                        crop.write_bytes(base64.b64decode(header, validate=True))
+                        cmd.extend(["--header", str(crop)])
+                    print("Checking crop" if header else "Checking handle", flush=True)
+                    reply = subprocess.run(cmd, capture_output=True, timeout=min(30, end - time.monotonic()))
+                    answers[key] = "1" if reply.returncode == 0 and reply.stdout.strip() == b"1" else "0"
+                if not -2 <= time.time() - stamp <= 32:
+                    continue
+                response = Path(tmp) / "reply.json"
+                response.write_text(json.dumps({"nonce": nonce, "answer": answers[key]}))
+                if copy("to", response, f"Library/Caches/moot-reply-{nonce}.json"):
+                    print("Delivered decision", answers[key], flush=True)
+                    sent.add(key)
+        except (OSError, ValueError, OverflowError, subprocess.TimeoutExpired):
+            pass
+        finally:
+            if len(sent) < 2:
+                time.sleep(max(0, min(tick + 1, end) - time.monotonic()))
+    return 0 if len(sent) == 2 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

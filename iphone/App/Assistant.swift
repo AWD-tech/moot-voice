@@ -332,7 +332,11 @@ import SwiftUI
     if case .event = pending { learning.record(.calendar) }
     sheet = pending
   }
+  #if DEBUG && os(iOS)
+  @Published var selected = ProcessInfo.processInfo.arguments.contains("--pair-tailscale") ? 2 : 0
+  #else
   @Published var selected = 0
+  #endif
   @Published var saveWarning = false
   enum Prompt: Identifiable {
     case share(String)
@@ -578,11 +582,14 @@ import SwiftUI
     selected = 0
     if let task = ProfileTask.parse(text), task.count > 0 || text.lowercased().contains("s instagram") {
       request = text
-      guard allowSendShortcut, directActions, !away, !supervised else {
+      // A wake phrase can authorize this exact bounded task only. Shortcut
+      // callbacks remain excluded and no general planning permission is granted.
+      guard (allowSendShortcut || (spoken && task.count > 0)),
+            (AutomationProvider.chatGPT || directActions), !away, !supervised else {
         reply("Use Talk with OpenRouter connected to check the profile.", read: false)
         return
       }
-      reply("Checking the Instagram account with OpenRouter…", read: false)
+      reply(AutomationProvider.chatGPT ? "Checking Instagram with ChatGPT…" : "Checking the Instagram account with OpenRouter…", read: false)
       calculator.instagram(task) { [weak self] result in
         guard let self else { return }
         if self.away { self.calculatorResult = result } else { self.reply(result, read: false) }
@@ -868,6 +875,7 @@ import SwiftUI
       switch command {
       case .show(let app): self?.learning.verified(.show(app), for: ticket)
       case .clock(let page): self?.learning.verified(.clock(page), for: ticket)
+      case .instagramScroll: self?.learning.verified(.instagramScroll, for: ticket)
       default: break
       }
     }) { [weak self] message in
@@ -909,7 +917,8 @@ import SwiftUI
       guard input.isEmpty else { reply("Finish your current draft first.", read: false); return }
       input = step == .newTask ? "Add task " : "Add to note "
       reply("Add your text before submitting.", read: false)
-    case .show, .clock: break
+    case .show, .clock, .instagramScroll: break
+    case .swipe(let up): reply(up ? "Swipe up in the demonstrated app." : "Swipe down in the demonstrated app.", read: false)
     }
   }
 

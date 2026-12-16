@@ -41,12 +41,12 @@ final class MacPairingLink: ObservableObject {
     private var session: PairingSession?
     private var pending: PairingSession.Message?
 
-    #if os(macOS)
     // Inspect local addresses only on an explicit Tailscale start. A carrier
     // address on an ordinary LAN interface must not enable this listener.
-    private static func assignedToTunnel(_ address: TailnetAddress) -> Bool {
+    private static func tunnelAddresses() -> [TailnetAddress] {
         var first: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&first) == 0, let first else { return false }
+        guard getifaddrs(&first) == 0, let first else { return [] }
+        var addresses: [TailnetAddress] = []
         defer { freeifaddrs(first) }
         var cursor: UnsafeMutablePointer<ifaddrs>? = first
         let required = UInt32(IFF_UP | IFF_POINTOPOINT)
@@ -54,14 +54,19 @@ final class MacPairingLink: ObservableObject {
             cursor = entry.ifa_next
             guard entry.ifa_flags & required == required,
                   let socket = entry.ifa_addr, socket.pointee.sa_family == AF_INET else { continue }
+            #if os(iOS)
+            // Exclude the cellular interface even if it has a carrier-grade NAT address.
+            guard String(cString: entry.ifa_name).hasPrefix("utun") else { continue }
+            #endif
             let bytes = socket.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
                 withUnsafeBytes(of: $0.pointee.sin_addr) { Data($0) }
             }
-            if bytes == address.ip.rawValue { return true }
+            if let address = TailnetAddress(bytes.map(String.init).joined(separator: ".")) {
+                addresses.append(address)
+            }
         }
-        return false
+        return addresses
     }
-    #endif
 
     func start(tailscale: Bool = false, address: String = "", port: String = "") {
         guard phase == .idle else { return }
@@ -74,7 +79,7 @@ final class MacPairingLink: ObservableObject {
                 return
             }
             #if os(macOS)
-            guard Self.assignedToTunnel(ip) else {
+            guard Self.tunnelAddresses().contains(ip) else {
                 status = "This address isn’t on an active tunnel on this Mac. Check Tailscale."
                 return
             }
@@ -84,9 +89,19 @@ final class MacPairingLink: ObservableObject {
                 status = "Enter the port shown by Moot Mac Peer."
                 return
             }
+            let parameters = TailnetAddress.parameters(tailscale: true)
+            // Prefer an unambiguous tunnel source over a competing cellular route.
+            // iOS may hide interfaces. Always validate both endpoints before sending.
+            let sources = Self.tunnelAddresses()
+            if sources.contains(ip) {
+                status = "That’s this iPhone’s address. Enter the Mac’s Tailscale address."
+                return
+            }
+            if sources.count == 1, let source = sources.first {
+                parameters.requiredLocalEndpoint = source.endpoint(.any)
+            }
             tailnetDestination = ip.text + ":" + String(number.rawValue)
-            let connection = NWConnection(to: ip.endpoint(number),
-                                          using: TailnetAddress.parameters(tailscale: true))
+            let connection = NWConnection(to: ip.endpoint(number), using: parameters)
             connect(connection, as: .phone, target: ip, port: number)
             return
             #endif
@@ -130,10 +145,10 @@ final class MacPairingLink: ObservableObject {
                         } else {
                             self.status = "On your iPhone, choose \(name)."
                         }
-                    case .waiting:
-                        self.status = tailscale ? "Waiting for the selected tunnel." : "Waiting for local network access."
-                    case .failed:
-                        self.stop(tailscale ? "Couldn’t listen on that Tailscale address."
+                    case .waiting(let error):
+                        self.status = tailscale ? "Waiting for the selected tunnel. \(error.localizedDescription)" : "Waiting for local network access."
+                    case .failed(let error):
+                        self.stop(tailscale ? "Couldn’t listen on that Tailscale address. \(error.localizedDescription)"
                                            : "Couldn’t advertise this Mac. Check local network access.")
                     default: break
                     }
@@ -212,11 +227,26 @@ final class MacPairingLink: ObservableObject {
                         self.stop("Tailscale endpoints didn’t match. Check both devices.")
                         return
                     }
+                    if target != nil { self.status = "Connected. Exchanging pairing keys…" }
                     let session = PairingSession(side)
                     self.session = session
                     self.transmit(session.hello)
                     self.receive(peer)
-                case .failed, .cancelled: self.stop("Connection closed.")
+                case .waiting(let error) where target != nil && self.session == nil:
+                    self.status = "Waiting for Tailscale. \(error.localizedDescription)"
+                    // Restart only a waiting outbound connection, within the original
+                    // deadline. Never retry a handshake or replay paired requests.
+                    if side == .phone {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak peer] in
+                            guard let self, let peer, self.connection === peer, self.session == nil,
+                                  case .waiting = peer.state else { return }
+                            self.status = "Retrying over Tailscale…"
+                            peer.restart()
+                        }
+                    }
+                case .failed(let error):
+                    self.stop("Connection failed. \(error.localizedDescription)")
+                case .cancelled: self.stop("Connection closed.")
                 default: break
                 }
             }
@@ -333,7 +363,27 @@ final class MacPairingLink: ObservableObject {
 
     private func expire(after seconds: TimeInterval) {
         timeout?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.stop("Session expired. Pair again to reconnect.") }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            switch self.phase {
+            case .connecting where self.session != nil:
+                self.stop("Connected, but the pairing key exchange timed out. Start pairing again on both devices.")
+            case .connecting:
+                if case .waiting(let error) = self.connection?.state {
+                    self.stop("Couldn’t connect. \(error.localizedDescription)")
+                } else if let destination = self.tailnetDestination {
+                    self.stop("No TCP response from \(destination). Check the Mac’s current port and Tailscale access, then try again.")
+                } else {
+                    self.stop("Connection timed out. Start pairing again.")
+                }
+            case .looking:
+                self.stop(self.tailnetDestination == nil
+                    ? "Pairing timed out after two minutes. Start pairing again."
+                    : "No device connected in two minutes. Start pairing again for a new port.")
+            default:
+                self.stop("Session expired. Pair again to reconnect.")
+            }
+        }
         timeout = work
         DispatchQueue.main.asyncAfter(wallDeadline: .now() + seconds, execute: work)
     }
