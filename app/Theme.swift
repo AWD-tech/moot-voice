@@ -11,11 +11,19 @@ enum MootPalette {
     static let ink = adaptive(0xf5f5f5,0x12151c)
     static let onAccent = adaptive(0x161616,0xf7f8fb)
     static let pill = adaptive(0xffffff,0x000000).withAlphaComponent(0.105)
-    static func glass(_ content:NSView, radius:CGFloat) -> NSGlassEffectView {
+    static func glass(_ content:NSView, radius:CGFloat) -> NSView {
         let glass=NSGlassEffectView(frame:content.bounds)
         glass.style = .regular
         glass.cornerRadius=radius
         glass.contentView=content
-        return glass
+        // Keep the key panel's rectangular backing outside the glass silhouette.
+        let host = NSView(frame: content.bounds)
+        host.wantsLayer = true
+        host.layer?.cornerRadius = radius
+        host.layer?.cornerCurve = .continuous
+        host.layer?.masksToBounds = true
+        glass.autoresizingMask = [.width, .height]
+        host.addSubview(glass)
+        return host
     }
 }

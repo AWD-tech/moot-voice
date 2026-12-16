@@ -30,3 +30,7 @@ Underdog credits [Kyutai’s Mimi](https://huggingface.co/kyutai/mimi) for the a
 - Optional conversation integrations use OpenRouter through OpenCode credentials, OpenAI Codex, Google Antigravity or xAI Grok. Each service has its own terms and credentials.
 
 Moot’s MIT license covers its own code. Third-party tools, models, voices and services retain their respective terms.
+
+### Interface audio
+
+Moot's synthesized button tap adapts three resonances from [Cuelume](https://cuelume.dev/), version 0.2.8. The [MIT notice](licenses/Cuelume.txt) is included. The microphone and stop cues are original local sounds.

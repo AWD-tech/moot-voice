@@ -13,7 +13,7 @@ class SequenceTest(unittest.IsolatedAsyncioTestCase):
             a.voice='off'
             await a.start("Click Cobalt Check and then click Show Details")
             await a.current
-            self.assertEqual(sent,[('','remember')])
+            self.assertEqual(sent,[(['click Cobalt Check','click Show Details'],'remember')])
             self.assertIn("2.",next(e['pending'] for e in events if e.get('pending')))
             await a.start('confirm')
             await a.current

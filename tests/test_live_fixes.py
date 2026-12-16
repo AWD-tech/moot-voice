@@ -80,6 +80,9 @@ class PermissionTests(unittest.IsolatedAsyncioTestCase):
         return 'allowed' if trusted else 'denied'
 """
             script = script.replace('    for line in sys.stdin:', mock+'    for line in sys.stdin:')
+            (root/'handoff.py').symlink_to(old[0]/'handoff.py')
+            (root/'app_names.py').symlink_to(old[0]/'app_names.py')
+            (root/'displays.py').symlink_to(old[0]/'displays.py')
             (root/'quick.py').write_text(script)
             try:
                 stop = asyncio.Event()

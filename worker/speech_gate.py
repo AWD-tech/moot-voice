@@ -1,4 +1,5 @@
 """Live mic echo rejection and speech onset detection, entirely in memory."""
+import io
 import re
 import time
 import wave
@@ -18,6 +19,8 @@ class SpeechGate:
     def __init__(self):
         self.reference = None
         self.text = ''
+        self.previous = []
+        self.echo_present = False
         self.started = self.until = 0.0
         self.reset()
 
@@ -44,9 +47,40 @@ class SpeechGate:
         return len(self.reference) / 16000
 
     def finish(self):
+        # Keep matching delayed speaker audio. A new utterance after actual
+        # playback ended is no longer an interruption of the spoken prompt.
+        self.text = ''
         self.until = min(self.until, time.monotonic() + .5)
 
+    def prepare_cue(self, data):
+        """Use the actual native control sound, including partial edge frames."""
+        if len(data)>48064:
+            raise ValueError('Control sound is too long')
+        with wave.open(io.BytesIO(data)) as clip:
+            if (clip.getnchannels(),clip.getsampwidth(),clip.getframerate())!=(1,2,24000):
+                raise ValueError('Expected a mono 24 kHz PCM cue')
+            raw=np.frombuffer(clip.readframes(clip.getnframes()),dtype='<i2')
+        samples=resample(raw.astype('float32')/32768,24000)
+        if self.reference is not None and self.until>time.monotonic():
+            # A second button can stop the player before the first sound
+            # reaches the microphone. Retain two recent, bounded references.
+            tail=SpeechGate()
+            tail.reference,tail.started,tail.until=self.reference,self.started,self.until
+            self.previous=[tail]+self.previous[:1]
+        self.reference=np.pad(samples,(1024,1024))
+        self.started=time.monotonic()
+        self.until=self.started+len(samples)/16000+.5
+
     def filter(self, x):
+        self.echo_present=False
+        x=self._filter(x)
+        if self.previous:
+            self.previous=[old for old in self.previous if old.until>time.monotonic()]
+            for old in self.previous:
+                x=old._filter(x)
+        return x
+
+    def _filter(self, x):
         """Normalized cross-correlation over possible speaker-to-mic delays."""
         if self.reference is None:
             return x
@@ -71,6 +105,7 @@ class SpeechGate:
         score = corr * corr / (power * np.maximum(energy, n * .002**2))
         lag = int(score.argmax())
         if score[lag] > .50**2:
+            self.echo_present=True
             # Speech can overlap the speaker echo in the same 15–43 ms frame.
             # Remove just the aligned speaker component, preserving the caller.
             # A small regularized filter also catches the delayed copies from

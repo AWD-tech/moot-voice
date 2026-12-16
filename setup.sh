@@ -7,6 +7,8 @@ fail() { echo "$*" >&2; exit 1; }
 xcrun --find swiftc >/dev/null || fail "Install the Xcode command line tools with xcode-select --install."
 command -v uv >/dev/null || fail "Install uv first. With Homebrew, run brew install uv."
 stage=false
+woof=""
+if [[ ${1:-} = --accept-woof-license ]]; then woof="$1"; shift; fi
 case "${1:-}" in
   --stage)
     [[ $# = 2 && "$2" = /* && ! -e "$2" ]] || fail "Use --stage with a new absolute directory."
@@ -19,7 +21,7 @@ case "${1:-}" in
     for existing in /Applications/Moot.app "$HOME/Applications/Moot.app"; do
       [[ ! -e "$existing" || "$existing" = "$apps/Moot.app" ]] || fail "Another Moot exists in $existing. Keep a single copy to avoid permission conflicts."
     done ;;
-  *) fail "Usage: bash setup.sh [--stage /new/absolute/path]" ;;
+  *) fail "Usage: bash setup.sh [--accept-woof-license] [--stage /new/absolute/path]" ;;
 esac
 app="$apps/Moot.app"
 dir="$root/Library/Application Support/MootVoice"
@@ -28,11 +30,13 @@ if [[ -e "$app" || -L "$app" ]]; then
 fi
 mkdir -p .build
 reuse=false
-if [[ -f "$app/Contents/Resources/sources.sha256" ]] && codesign --verify --deep --strict "$app" &&
-   shasum -a 256 app/*.swift app/Info.plist app/Moot.icns scripts/build.sh | cmp -s - "$app/Contents/Resources/sources.sha256"; then
+# Preserve a previously chosen offline voice package across updates.
+if [[ -d "$app/Contents/Resources/Woof" ]]; then woof=--accept-woof-license; fi
+if [[ -f "$app/Contents/Resources/sources.sha256" && ( -z "$woof" || -d "$app/Contents/Resources/Woof" ) ]] && codesign --verify --deep --strict "$app" &&
+   shasum -a 256 app/*.swift app/Info.plist app/Moot.icns licenses/Cuelume.txt scripts/build.sh scripts/woof.sh | cmp -s - "$app/Contents/Resources/sources.sha256"; then
   reuse=true
 else
-  bash scripts/build.sh
+  bash scripts/build.sh ${woof:+"$woof"}
 fi
 umask 077
 mkdir -p "$dir/empty"

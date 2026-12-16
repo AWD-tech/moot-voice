@@ -43,6 +43,9 @@ class VoiceToolTests(unittest.IsolatedAsyncioTestCase):
     async def test_drafts_need_review(self):
         first=await tools.propose('Save a draft saying Call Alex.')
         self.assertIsInstance(first,tools.ToolRequest)
+        self.assertNotIn('Alex',first.label.splitlines()[0])
+        self.assertNotIn('Alex',repr(first))
+        self.assertIsInstance(await tools.propose('Save a draft saying private\ntext'),str)
         self.assertFalse(tools._DRAFTS.exists())
         self.assertEqual(await first.execute(),'Saved in Moot Drafts.')
         self.assertEqual(await first.execute(),'Already requested.')
@@ -71,6 +74,18 @@ class VoiceToolTests(unittest.IsolatedAsyncioTestCase):
         self.config.symlink_to(self.base/'other')
         self.assertNotIn('count words',await tools.propose('List tools'))
 
+    async def test_changed_script_invalidates_review(self):
+        self.configure()
+        script=self.base/'server.py'
+        script.write_text('# stub')
+        request=await tools.propose('Use tool count words with private words')
+        self.assertNotIn('private',request.label.splitlines()[0])
+        self.assertNotIn('private',repr(request))
+        script.write_text('# revision')
+        self.assertIn('changed',await request.execute())
+        script.chmod(0o666)
+        self.assertIsInstance(await tools.propose('Use tool count words with private words'),str)
+
     async def test_real_mcp_server_only_after_review(self):
         self.configure()
         (self.base/'server.py').write_text("""
@@ -84,9 +99,10 @@ def count_words(text: str) -> str:
 mcp.run()
 """)
         req=await tools.propose('Use tool count words with Blue Skies.')
-        self.assertEqual(req.label,'Use tool count words with Blue Skies')
+        self.assertIn('count_words',req.label.splitlines()[0])
+        self.assertIn('Blue Skies',req.label.splitlines()[1])
         self.assertFalse((self.base/'received').exists())
-        self.assertEqual(await req.execute(),'Tool finished.')
+        self.assertIn('couldn’t independently verify',await req.execute())
         self.assertEqual((self.base/'received').read_text(),'Blue Skies')
         self.configure(result='number')
         req=await tools.propose('Use tool count words with Six tall green trees.')

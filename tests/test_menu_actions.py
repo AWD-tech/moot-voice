@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import menu_actions
+import effects
 import steps
 
 
@@ -38,6 +39,10 @@ class MenuTests(unittest.TestCase):
     def test_allowed_submenu_and_ellipsis(self):
         target = item('Find…')
         self.bar.Children = [group('Edit', item('Find', target, item('Find Next')))]
+        def find(*_):
+            self.app.FocusedUIElement = AX(Role='AXTextField', Subrole='AXSearchField', Window=self.window)
+            return 0
+        self.press.side_effect = find
         self.assertIsNone(self.perform('find'))
         self.press.assert_called_once_with(target, 'AXPress')
 
@@ -49,6 +54,28 @@ class MenuTests(unittest.TestCase):
         ]
         self.assertTrue(self.perform('new window'))
         self.press.assert_not_called()
+
+    def test_protected_prompts_and_private_fields_block_menu_and_steps(self):
+        self.bar.Children=[group('Edit',item('Find'))]
+        for key,value in [('Modal',True),('Subrole','AXSystemDialog'),('Role','AXSheet'),('Sheets',[object()])]:
+            self.window=self.app.FocusedWindow=AX(**{key:value})
+            self.assertIn('protected',self.perform('find'))
+            self.assertTrue(steps.button_risk(self.q,AX(Role='AXSwitch',Window=self.window)))
+        self.window=self.app.FocusedWindow=object()
+        self.app.FocusedUIElement=AX(Role='AXSecureTextField')
+        self.assertIn('protected',self.perform('find'))
+        self.press.assert_not_called()
+
+    def test_harmless_title_cannot_authorize_a_different_effect(self):
+        for key,value in [('Identifier','sendMessage'),('Help','Approve payment'),
+                          ('Destructive',True),('MenuItemCmdChar','\r'),('MenuItemCmdChar','⌫')]:
+            target=item('Find')
+            setattr(target,key,value)
+            self.bar.Children=[group('Edit',target)]
+            self.assertTrue(self.perform('find'))
+        self.press.assert_not_called()
+        for label in ('Authenticate','Restart','Full Disk Access','Trust','AirDrop','Screen Recording'):
+            self.assertFalse(steps.plan('Click Blue then click '+label))
 
     def test_missing_disabled_and_ambiguous_targets(self):
         for entries in ([], [item('Copy', enabled=False)], [item('Copy'), item('Copy')]):
@@ -73,8 +100,8 @@ class MenuTests(unittest.TestCase):
                 self.stop.return_value = False
                 self.q.front.return_value = 42
                 self.app.FocusedWindow = self.window
-                target = item('Zoom In')
-                self.bar.Children = [group('View', target)]
+                target = item('Find')
+                self.bar.Children = [group('Edit', target)]
 
                 def lookup(*args):
                     found = original(*args)
@@ -92,7 +119,7 @@ class MenuTests(unittest.TestCase):
                     return found
 
                 with patch.object(menu_actions, '_lookup', lookup):
-                    self.assertTrue(self.perform('zoom in'))
+                    self.assertTrue(self.perform('find'))
                 self.press.assert_not_called()
 
     def test_timeout_discards_partial_matches(self):
@@ -111,8 +138,34 @@ class MenuTests(unittest.TestCase):
         self.press.assert_not_called()
 
     def test_failed_press_is_never_retried(self):
-        target = item('Show Next Tab')
-        self.bar.Children = [group('Window', target)]
+        target = item('Find')
+        self.bar.Children = [group('Edit', target)]
         self.press.return_value = -25204
-        self.assertTrue(self.perform('next tab'))
+        self.assertTrue(self.perform('find'))
         self.press.assert_called_once_with(target, 'AXPress')
+
+    def test_missing_evidence_blocks_press(self):
+        self.bar.Children = [group('Window',item('Show Next Tab'))]
+        self.assertIn('Cannot verify',self.perform('next tab'))
+        self.press.assert_not_called()
+
+    def test_acknowledgement_and_unrelated_focus_do_not_prove_a_result(self):
+        target = item('Find')
+        self.bar.Children = [group('Edit', target)]
+        def wrong_field(*_):
+            self.app.FocusedUIElement = AX(Role='AXTextField',Subrole='AXSearchField',Window=object())
+            return 0
+        self.press.side_effect = wrong_field
+        with patch.object(effects,'_VERIFY_TIMEOUT',0):
+            self.assertIn('no change verified',self.perform('find'))
+        self.press.assert_called_once_with(target,'AXPress')
+
+    def test_cancellation_after_dispatch_stops_follow_up(self):
+        target = item('Find')
+        self.bar.Children = [group('Edit',target)]
+        def cancel(*_):
+            self.stop.return_value = True
+            return 0
+        self.press.side_effect = cancel
+        self.assertEqual(self.perform('find'),'Stopped.')
+        self.press.assert_called_once_with(target,'AXPress')

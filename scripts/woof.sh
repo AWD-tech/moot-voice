@@ -4,22 +4,32 @@ set -euo pipefail
 umask 077
 dir="$HOME/Library/Application Support/MootVoice"
 rev=be702960539777fc3f698e54335276a8391b00f9
-if [[ ${1:-} != --accept-woof-license || $# != 1 ]]; then
+if [[ ${1:-} != --accept-woof-license || ( $# != 1 && ( $# != 3 || ${2:-} != --bundle ) ) ]]; then
     echo "Voice by Underdog Woof · https://underdog.ai"
     echo "Review the noncommercial license before installation."
     echo "https://huggingface.co/LoyalAI/Underdog-Woof/blob/$rev/LICENSE"
     echo "If you accept, run bash scripts/woof.sh --accept-woof-license"
     exit 2
 fi
-[[ -f "$dir/woof_speech.py" ]] || { echo "Run bash setup.sh first."; exit 1; }
-[[ ! -e "$dir/woof" && ! -L "$dir/woof" ]] || { echo "Woof is already installed."; exit 1; }
+if [[ $# == 3 ]]; then
+    dir="$(dirname "$3")"
+    dest="$3"
+else
+    [[ -f "$dir/woof_speech.py" ]] || { echo "Run bash setup.sh first."; exit 1; }
+    dest="$dir/woof"
+fi
+[[ ! -e "$dest" && ! -L "$dest" ]] || { echo "Woof is already installed."; exit 1; }
 tmp=$(mktemp -d "$dir/.woof.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/underdog_woof"
 while read -r digest file; do
-    curl --fail --location --silent --show-error --retry 3 --connect-timeout 30 --max-time 900 \
+    if [[ -f ".build/woof/$file" && "$(shasum -a 256 ".build/woof/$file" | cut -d' ' -f1)" = "$digest" ]]; then
+        install -m600 ".build/woof/$file" "$tmp/$file"
+    else
+        curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error --retry 3 --connect-timeout 30 --max-time 900 \
         "https://huggingface.co/LoyalAI/Underdog-Woof/resolve/$rev/$file" \
         -o "$tmp/$file"
+    fi
     [[ $(shasum -a 256 "$tmp/$file" | cut -d' ' -f1) == "$digest" ]] || {
         echo "Checksum mismatch for $file" >&2
         exit 1
@@ -36,6 +46,6 @@ f46ae52b24fae666ebe1dc55ebf644da757f238f1bb0408a3cc2dadb39eaf6e8  underdog_woof/
 4c700d4015390bb6e34c1f7362f87ea75acfb45144d2fbc45cf00d5739b66abc  underdog_woof/respell.tsv
 d895fbbe84b8f4f461e3e94ab48b1164353b1988ce8d365f5aa8263d0de1203e  woof_int8.npz
 HASHES
-mv "$tmp" "$dir/woof"
+mv "$tmp" "$dest"
 echo "Voice by Underdog Woof · https://underdog.ai"
-echo "Reopen Moot to choose Juno or Mira in Settings."
+echo "Juno and Mira include Low and Bright variations."

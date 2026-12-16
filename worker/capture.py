@@ -25,7 +25,7 @@ def _request(start, deadline):
     return item[0] if item else None
 
 
-def window_image(number, width, height, timeout=1.2):
+def window_image(number, width, height, timeout=1.2, *, pid=None, bounds=None):
     if not Quartz.CGPreflightScreenCaptureAccess() or min(width, height) <= 0:
         return None
     deadline = time.monotonic() + timeout
@@ -37,9 +37,21 @@ def window_image(number, width, height, timeout=1.2):
     window = next((w for w in content.windows() if w.windowID() == number), None)
     if window is None:
         return None
+    if pid is not None:
+        owner = window.owningApplication()
+        if owner is None or owner.processID() != pid:
+            return None
+    if bounds is not None:
+        frame = window.frame()
+        actual = (frame.origin.x, frame.origin.y, frame.size.width, frame.size.height)
+        if any(abs(a - b) >= 3 for a, b in zip(actual, bounds)):
+            return None
     target = sc.SCContentFilter.alloc().initWithDesktopIndependentWindow_(window)
     config = sc.SCStreamConfiguration.alloc().init()
-    scale = min(2., 2200. / max(width, height))
+    # ScreenCaptureKit returns pixels. Keep the complete window's aspect ratio,
+    # including the off-screen part, so normalized Vision coordinates still map.
+    native = target.pointPixelScale() if hasattr(target, 'pointPixelScale') else 2.
+    scale = min(max(1., native), 2200. / max(width, height))
     config.setWidth_(max(1, round(width * scale)))
     config.setHeight_(max(1, round(height * scale)))
     config.setShowsCursor_(False)

@@ -2,14 +2,15 @@
 import os, sys, asyncio, json, re, base64, tempfile, signal, time
 from pathlib import Path
 from collections import defaultdict,deque
-import httpx, steps
-from sight import Sight, screen_intent
-from window_commands import request_text, window_command
+import httpx, steps, grounding, handoff, voice_profiles, triggers, navigation
+from sight import Sight, screen_intent, launch_helper
+from window_commands import request_text, window_command, app_question
 import menu_actions, sequence_voice, voice_tools
+import plan_session, control_dialog, task_board, secrets, key_actions, diagram
+import settings_pages, link_actions
 from skill_voice import SkillSession, SkillRequest
 import numpy as np
-from mcp import ClientSession,StdioServerParameters
-from mcp.client.stdio import stdio_client
+
 ROOT=Path.home()
 V=Path(__file__).resolve().parent
 os.environ['PATH']=f"{ROOT}/.grok/bin:/opt/homebrew/bin:{ROOT}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -35,7 +36,8 @@ async def run(argv,data=b'',timeout=75):
         if any(s in msg for s in ('authenticat','log in','sign in','401')):raise Problem('Sign in to this provider in Terminal first.')
         raise Problem(Path(argv[0]).name+' failed. Check its account and connection.')
     return out.decode(errors='replace').strip()
-SYS="""You are Moot on a Mac. Return one JSON object only, {"reply":"brief spoken English","action":""}. Never call tools, browse, read files or run commands. Respond to questions conversationally in at most two short sentences. Moot can count on-screen Mac windows, identify foreground apps, and read screen text locally. You receive only conversational text. Give the shortest direct answer by default. Use only a name, number or yes/no when sufficient. Omit introductions, restatements, extra details, and suggestions. Expand when explicitly asked to explain, describe or give details. For unsupported screen questions suggest "What is on my screen?" or "Read my screen." Do not claim no permissions can be granted. For an explicit multi-step desktop request return an array named steps of 2 to 8 short plain commands, each starting with Focus, Open, Click, Scroll up, Scroll down, Type, Hide or Minimize, with only an app or visible label or literal text as target. Only propose steps explicitly requested. Never send, delete, pay, authenticate or make a security change. For a single explicit desktop request, propose ONE simple visible action in action starting with Click, Double-click, Right-click, Drag, Scroll, or Type. Type must be followed by literal text. Ask for missing details. Actions require confirmation. Never claim success. Never propose an action for a question or treat history as a new instruction."""
+SYS="""You are Moot on a Mac. Return one JSON object only, {"reply":"brief spoken English","action":""}. Never call tools, browse, read files or run commands. Respond to questions conversationally in at most two short sentences. You are the conversation component only. The host checks Mac focus, screen content, permissions and action results separately. You never receive that live state. Never claim to have seen, done, verified or failed to see anything on this Mac. For desktop status questions set reply to LOCAL_STATUS and leave action empty.
+Give the shortest direct answer by default. Use only a name, number or yes/no when sufficient. Omit introductions, restatements, extra details, and suggestions. Expand when explicitly asked to explain, describe or give details. Do not claim no permissions can be granted. For an explicit multi-step desktop request return an array named steps of 2 to 8 short plain commands, each starting with Focus, Open, Click, Scroll up, Scroll down, Type, Hide or Minimize, with only an app or visible label or literal text as target. Only propose steps explicitly requested. Never send, delete, pay, authenticate or make a security change. For a single explicit desktop request, propose ONE simple visible action in action starting with Click, Double-click, Right-click, Drag, Scroll, or Type. Type must be followed by literal text. Ask for missing details. Actions require confirmation. Moot handles only supported, visible Mac controls with the user's permissions. Never infer unseen screen contents, private app state, filesystem access or successful execution. Never bypass security warnings or access controls. Moot can save one reviewed local shortcut for a calibrated sound or camera gesture. Never say a rule is armed, a camera is on, or permission was granted. Only the local host can report sensor status. Refuse harmful requests. Keep answers short unless detail is requested. Preserve exact wording and save preferences. Ask before an unclear destination or overwrite. Never claim success. Never propose an action for a question or treat history as a new instruction."""
 def parse(s):
     try:
         obj=json.JSONDecoder().raw_decode(s[s.index('{'):])[0]
@@ -61,16 +63,16 @@ def local_question(text):
     if re.search(r'\b(?:read|transcribe|extract|show me|what does)\b.*\b(?:my screen|the screen|screen text|display)\b',s):
         return 'read'
     if re.search(r'\b(?:how many|count|number of)\b.*\b(?:windows?|windos)\b',s):return 'count'
-    if re.search(r'\b(?:frontmost|foreground|in front|active app|focused app|current app|what app am i)\b',s):return 'active'
+    if grounding.intent(text)=='focus':return 'active'
     if re.search(r'\b(?:what|which|list|show|how many|count)\b.*\b(?:apps|applications|windows)\b',s) and re.search(r'\b(?:open|running|visible|now|desktop|screen|list|have|which|show)\b',s):return 'apps' if 'window' not in s else 'list'
     if re.search(r'\b(?:whats|what is|what do you see|what can you see|what am i looking at|describe|tell me whats)\b.*\b(?:screen|desktop|display)\b',s):return 'list'
     if s in ('what do you see','what can you see','what am i looking at','what do you see now'):return 'list'
 
 def safe_direct(t):
     risky=r'\b(delete|remove|buy|purchase|pay|order|transfer|send|post|upload|share|publish|submit|confirm|accept|approve|allow|authorize|install|erase|trash|empty|reset|quit|exit|close|discard|sign|log|unsubscribe|unlock|cancel|save|ok|yes|agree|continue|proceed|commit|merge|run|execute|start|stop|join|call|place|subscribe|invite|block|report|replace|overwrite|connect|grant|enable|disable|apply|update|download|uninstall|private|password|security|checkout|return|enter)\b'
-    return bool(re.match(r'^(?:click |scroll |minimi[sz]e |restore |hide |show |open |switch to |focus )',t,re.I)) and not re.search(risky,t,re.I)
+    return bool(re.match(r'^(?:click |scroll |minimi[sz]e |restore |hide |show |open |switch to |focus )',t,re.I)) and not re.search(risky,t,re.I) and not steps._sensitive(t)
 def allowed(t):
-    return len(t)<=500 and bool(re.fullmatch(r'(minimi[sz]e|show|open|switch to|focus|hide|click|double[- ]click|right[- ]click|scroll|drag|type)\s+[^\r\n]+',t,re.I))
+    return len(t)<=500 and bool(re.fullmatch(r'(minimi[sz]e|show|open|switch to|focus|hide|click|double[- ]click|right[- ]click|middle[- ]click|move (?:the )?(?:mouse|pointer|cursor) to|scroll|drag|type)\s+[^\r\n]+',t,re.I))
 async def ask(name,t,history,*,guide=None):
     if name=='Local':
         return 'Local mode handles screen and desktop commands. Choose a provider in Settings for chat.', ''
@@ -122,6 +124,8 @@ class Listener:
         self.clear()
     def clear(self):
         self.parts=deque();self.quiet=self.total=self.voiced=0
+        self.recent=np.empty(0,dtype=np.float32)
+        self.discarding=False
         self.probability=0.
         if self.detector:self.detector.reset()
     def add(self,data,sr,overlap=False):
@@ -133,25 +137,47 @@ class Listener:
             self.probability=self.detector.update(x)
             loud=self.probability>(.23 if self.voiced else .45) and rms>(.0015 if self.voiced else .002)
         else:
-            loud=rms>((.0035 if self.voiced else .0055) if overlap else .009)
+            # Warm-up and installations without a VAD. Measure sustained
+            # energy over 60 ms so one key strike can't start a command.
+            self.recent=np.concatenate((self.recent,x))[-960:]
+            threshold=(.0035 if self.voiced else .0055) if overlap else .009
+            loud=False
+            if rms>threshold and len(self.recent)==960:
+                power=np.mean(self.recent.reshape(6,160)**2,axis=1)
+                loud=np.count_nonzero(power>max(threshold**2/4,float(power.max())*.03))>=4
+        if self.discarding:
+            self.quiet=0 if loud else self.quiet+len(x)
+            if self.quiet>=4800:self.clear()
+            return
         self.parts.append(x);self.total+=len(x)
         if loud:
             self.quiet=0;self.voiced+=len(x)
         else:self.quiet+=len(x)
         if not self.voiced:
             while self.total>6400 and len(self.parts)>1:self.total-=len(self.parts.popleft())
-        if self.total>320000 or (self.voiced and self.quiet>=4800):
-            pcm=np.concatenate(self.parts) if self.voiced>=(1200 if overlap else 2400) else None
+        if self.total>320000:
+            # Never execute a truncated prefix or interpret the tail as
+            # another request (especially a spoken "confirm").
+            self.parts.clear()
+            self.discarding=True
+            self.voiced=0
+            return
+        if self.voiced and self.quiet>=4800:
+            pcm=np.concatenate(self.parts) if self.voiced>=(1281 if overlap else 2400) else None
             self.clear()
             return pcm
+    def prepare_detector(self):
+        if self.detector is None and (V/'speech.onnx').is_file():
+            try:self.detector=VoiceDetector(V/'speech.onnx')
+            except (ImportError,OSError,RuntimeError,ValueError):
+                self.detector=None
     def warm(self):
         with self.guard:self.load_model()
     def load_model(self):
         if self.model is None:
             os.environ["GGML_METAL_DEVICES"]="0"
             from pywhispercpp.model import Model
-            if (V/'speech.onnx').is_file():
-                self.detector=VoiceDetector(V/'speech.onnx')
+            self.prepare_detector()
             def load(name,threads):
                 return Model(str(V/name),context_params={'use_gpu':False},n_threads=threads,
                     print_progress=False,print_realtime=False,print_timestamps=False,
@@ -175,158 +201,83 @@ class Listener:
             # Bias spelling only. No commands, previous turns, or screen contents.
             hints=None if fast else 'Moot, ChatGPT, Codex, Safari, Preview, Finder, Notes.'
             pieces=model.transcribe(audio,audio_ctx=context,max_tokens=0,initial_prompt=hints)
-            return transcript(' '.join(s.text.strip() for s in pieces))
-async def read_dex(client,args):
-    response=await client.call_tool('act',args)
-    msg='\n'.join(c.text for c in response.content if c.type=='text')
-    if response.isError:
-        if 'permission' in msg.lower() or 'accessibility' in msg.lower() or 'recording' in msg.lower():raise Problem('Allow Moot in Mac Privacy settings for Accessibility and Screen Recording.')
-        raise Problem('Moot could not start. Check Mac screen access or close other Moot sessions.')
-    return msg
+            return ' '.join(s.text.strip() for s in pieces)
+
 driver=None
 async def start_driver():
     global driver
     if not driver or driver.returncode is not None:
-        driver=await asyncio.create_subprocess_exec(sys.executable,'-Esu',str(V/'quick.py'),stdin=-1,stdout=-1,stderr=asyncio.subprocess.DEVNULL)
-async def direct(action,stop,check,visual=False):
+        try:driver=await launch_helper(V/'quick.py')
+        except OSError as exc:raise Problem('Mac controls did not start. No command sent.') from exc
+driver_lock=asyncio.Lock()
+
+async def retire(proc):
+    """Drain a cancelled helper before accepting a new request. Never replay."""
     global driver
-    await start_driver()
-    if stop.is_set():return 'Stopped.'
-    driver.stdin.write((json.dumps(dict(action=action,check=check,visual=visual))+'\n').encode())
-    await driver.stdin.drain()
-    async def result():
-        while True:
-            line=await driver.stdout.readline()
-            if not line:raise Problem("Control service closed. Try again.")
-            value=json.loads(line)
-            if isinstance(value,dict) and 'progress' in value:
-                if not stop.is_set():emit(state=value['progress'],answer=value['progress'])
-            else:return value
-    read=asyncio.create_task(result())
-    cancel=asyncio.create_task(stop.wait())
+    if driver is proc:driver=None
+    if proc.returncode is not None:return
     try:
-        done,_=await asyncio.wait([read,cancel],timeout=7*len(action)+4 if check=="steps" else 8 if visual else 4,return_when=asyncio.FIRST_COMPLETED)
-        if read in done:
-            value=read.result()
-            if isinstance(value,dict) and 'retire' in value:
-                # The next request gets a fresh privacy check. Never replay a click.
-                retired,driver=driver,None
-                retired.stdin.close()
-                await retired.wait()
-                return value['retire']
-            return value
-        if driver.returncode is None:
-            driver.stdin.write(b'{"cancel":true}\n')
-            try:await asyncio.wait_for(read,1)
-            except asyncio.TimeoutError:
-                driver.terminate()
-                await driver.wait()
-        return 'Stopped.' if stop.is_set() else 'No response from the target app.'
-    finally:
-        cancel.cancel()
-        if not read.done():read.cancel()
+        proc.stdin.close()  # EOF also trips quick.Stop while it is waiting.
+        await asyncio.wait_for(proc.wait(),1.5)
+    except asyncio.TimeoutError:
+        try:proc.terminate()
+        except ProcessLookupError:pass
+        try:await asyncio.wait_for(proc.wait(),1)
+        except asyncio.TimeoutError:
+            try:proc.kill()
+            except ProcessLookupError:pass
+            await proc.wait()
+
+
+async def direct(action,stop,check,visual=False):
+    async with driver_lock:
+        if stop.is_set():return 'Stopped.'
+        await start_driver()
+        proc=driver
+        if stop.is_set():return 'Stopped.'
+        async def result():
+            proc.stdin.write((json.dumps(dict(action=action,check=check,visual=visual))+'\n').encode())
+            await proc.stdin.drain()
+            while True:
+                line=await proc.stdout.readline()
+                if not line:raise Problem("Control service closed. Check the result.")
+                value=json.loads(line)
+                if isinstance(value,dict) and 'checkpoint' in value:
+                    callback=getattr(stop,'checkpoint',None)
+                    if callback:callback(value['checkpoint'],value['count'])
+                    continue
+                if isinstance(value,dict) and 'progress' in value:
+                    if not stop.is_set():emit(state=value['progress'],answer=value['progress'])
+                else:return value
+        read=asyncio.create_task(result())
+        cancel=asyncio.create_task(stop.wait())
+        try:
+            timeout=7*len(action)+4 if check=="steps" else 12 if check in ("settings","link") else 8 if visual or check in ('remember','reviewed') else 5
+            done,_=await asyncio.wait([read,cancel],timeout=timeout,return_when=asyncio.FIRST_COMPLETED)
+            if read in done and not stop.is_set():
+                value=read.result()
+                if isinstance(value,dict) and 'retire' in value:
+                    await retire(proc)
+                    return value['retire']
+                return value
+            await retire(proc)
+            return 'Stopped.' if stop.is_set() else 'No response. I couldn’t verify the result.'
+        except (asyncio.CancelledError,Exception):
+            await retire(proc)
+            raise
+        finally:
+            cancel.cancel()
+            if not read.done():read.cancel()
+            await asyncio.gather(read,cancel,return_exceptions=True)
+
+
 async def desktop(action,stop,check=False):
     if not check and not allowed(action):raise Problem('Invalid action.')
-    result=await direct(action,stop,check)
-    if result is not None:return result
-    if stop.is_set():return 'Stopped.'
-    if action.lower().startswith(('click ','drag ')):
-        emit(state='Reading labels')
-        result=await direct(action,stop,False,visual=True)
-        if result is not None:return result
-        if stop.is_set():return 'Stopped.'
-    if not (V/'control-mcp').is_file():
-        return 'No direct match. Try a unique label or set up the optional Dexter visual fallback.'
-    emit(state='Visual search',answer='No direct match. The visual model may take over a minute. Keep the target visible.')
-    guard=await direct('',stop,'remember')
-    if guard!='ready':return guard
-    return await visual_request(action,stop)
+    # Lookup, dispatch and readback share one reviewed context in the same
+    # helper. Never hand a failed or unverified mutation to another actuator.
+    result=await direct(action,stop,check or 'reviewed')
+    return result or 'I couldn’t verify that control. No further action.'
 
-# The MCP owns the local MLX server. Hold only the model between calls.
-# Every request closes its screen session before returning to the user.
-visual_task=None
-visual_queue=None
-async def visual_loop(queue):
-    active=None
-    try:
-        params=StdioServerParameters(command=str(V/'control-mcp'),args=[])
-        async with stdio_client(params) as (r,w),ClientSession(r,w) as client:
-            await client.initialize()
-            while True:
-                try:request=await asyncio.wait_for(queue.get(),120)
-                except asyncio.TimeoutError:return
-                if request is None:return
-                action,stop,check,active=request
-                try:
-                    output=await visual_session(client,action,stop,check)
-                except Exception as ex:
-                    if not active.done():active.set_exception(ex)
-                    return
-                if not active.done():active.set_result(output)
-                active=None
-    except Exception:
-        if active and not active.done():active.set_exception(Problem('Moot disconnected. Try again.'))
-    finally:
-        while not queue.empty():
-            job=queue.get_nowait()
-            if job and not job[3].done():job[3].set_exception(Problem('Model session expired. Try again.'))
-
-async def visual_request(action,stop,check=False):
-    global visual_task,visual_queue
-    if not visual_task or visual_task.done():
-        visual_queue=asyncio.Queue()
-        visual_task=asyncio.create_task(visual_loop(visual_queue))
-    future=asyncio.get_running_loop().create_future()
-    visual_queue.put_nowait((action,stop,check,future))
-    cancel=asyncio.create_task(stop.wait())
-    try:
-        done,_=await asyncio.wait([future,cancel],return_when=asyncio.FIRST_COMPLETED)
-        if future in done:return future.result()
-        future.cancel()
-        return 'Stopped.'
-    except asyncio.CancelledError:
-        stop.set()
-        future.cancel()
-        raise
-    finally:cancel.cancel()
-
-async def release_visual():
-    if visual_task and not visual_task.done():
-        visual_queue.put_nowait(None)
-        try:await asyncio.wait_for(visual_task,6)
-        except asyncio.TimeoutError:pass
-
-async def visual_session(client,action,stop,check):
-    if stop.is_set():return 'Stopped.'
-    error=None
-    try:
-        status=await read_dex(client,{})
-        for i in range(75):
-            if stop.is_set():return 'Stopped.'
-            if 'session ready' in status.lower():break
-            status=await read_dex(client,{'wait_s':1})
-        else:raise Problem('Moot was slow to start. Try again.')
-        if check:return 'Desktop ready.'
-        guard=await direct('',stop,'verify')
-        if guard!='ready':return guard
-        if stop.is_set():return 'Stopped.'
-        emit(state='Acting')
-        step={'id':'voice1','tool':'pointer','instruction':action,'timeout_s':12}
-        if action.lower().startswith('type '):step={'id':'voice1','tool':'type','text':action.split(maxsplit=1)[1]}
-        result=await read_dex(client,{'actions':[step],'wait_s':0.3})
-        for i in range(80):
-            if stop.is_set():
-                await read_dex(client,{'stop':True,'wait_s':0})
-                return 'Stopped.'
-            for line in result.splitlines():
-                if 'voice1' in line and 'news:' in line.lower():
-                    if re.search('refused|failed|stopped|timeout|timed out|impossible',line,re.I):raise Problem('Action incomplete. Check the target.')
-                    return 'Action ended. Check the result.'
-            result=await read_dex(client,{'wait_s':0.35})
-        raise Problem('No completion received. Check the result.')
-    except Problem as ex:error=ex
-    finally:await client.call_tool('close',{})
-    if error:raise error
 async def speak(text,voice,assistant):
     with tempfile.TemporaryDirectory() as tmp:
         f=tmp+'/voice.wav'
@@ -337,12 +288,8 @@ async def speak(text,voice,assistant):
             exe=shutil.which('espeak-ng')
             if not exe:raise Problem('Install eSpeak NG or choose System in Settings.')
             command=[exe,'-v','en-us','-w',f,'--stdin']
-        elif voice in ('juno','mira'):
-            if (V/'woof/underdog_woof/__init__.py').exists():
-                command=[sys.executable,'-Es',str(V/'woof_speech.py'),voice,f]
-            elif (ROOT/'.local/bin/woof-tts').is_file():
-                command=[str(ROOT/'.local/bin/woof-tts'),'--voice',voice,'-o',f]
-            else:raise Problem('Enable the optional Woof voices or choose System in Settings.')
+        elif voice in voice_profiles.PROFILES:
+            command=[sys.executable,'-BEs',str(V/'woof_speech.py'),voice,f]
         else:raise Problem('Choose a voice in Settings.')
         await run(command,text.encode())
         duration=assistant.gate.prepare(f,text,duplex=assistant.mic and assistant.duplex)
@@ -367,11 +314,19 @@ async def speak(text,voice,assistant):
 class Assistant:
     def __init__(self):
         self.hist=defaultdict(lambda:deque(maxlen=12))
+        self.navigation=navigation.Navigation(lambda **event:emit(**event),direct)
+        self.triggers=triggers.Triggers(lambda **event:emit(**event),V/"snap-rule.json")
         self.ear=Listener()
-        self.screen=Sight()
+        self.screen=Sight(on_watch_stop=self.watch_stopped)
         self.skills=SkillSession()
+        self.control=self.tracker=None
+        self.control_verified=False
+        self.plan=task_board.TaskBoard()
         self.subject=None
+        self.receipt=None
+        self.observation=None
         self.gate=SpeechGate()
+        self.cue_gate=SpeechGate()
         self.spoken_overlap=False
         self.interrupted_text=''
         self.voice_id=self.playback=None
@@ -383,8 +338,14 @@ class Assistant:
         self.last_preview=0.0
         self.last_interim=''
         self.segment=0
+        self.decode_lock=asyncio.Lock()
+        self.review_at_onset=None
+        self.review_packets=None
+        self.review_samples=0
+        self.start_owner=None
+        self.prewarm=None
         self.auto=True
-        self.pending=None
+        self.pending=self.review_id=None
         self.current=self.hearing=None
         self.playing=False
         self.mic=False
@@ -393,6 +354,10 @@ class Assistant:
         self.stop=asyncio.Event()
         self.controlling=False
         self.epoch=0
+    def watch_stopped(self):
+        if self.observation and self.observation[0]=='changes':self.observation=None
+        emit(watching=False)
+
     def ready(self):
         emit(state=('Review' if self.pending else ('Listening' if self.mic else 'Ready')))
     def cancel(self):
@@ -406,41 +371,128 @@ class Assistant:
         self.interrupted_text=''
         self.epoch+=1
         emit(pending='',state='Stopping' if self.controlling else ('Listening' if self.mic else 'Ready'))
-    async def read(self,text):
-        if self.voice!='off':
+    async def read(self,text,voice=None):
+        voice=voice or self.voice
+        if voice!='off':
             self.playing=True
             try:
                 emit(state='Preparing')
-                await speak(text,self.voice,self)
+                await speak(text,voice,self)
             finally:
                 self.playing=False
 
     def interrupt(self):
-        # Stop synthesis, playback or a pending provider without dropping the
-        # first syllable of the new command. Active desktop steps use Stop.
-        if self.current and not self.current.done() and not self.current.cancelling() and not self.controlling:
+        # A new voice onset trips the same cooperative guard as the Stop button.
+        # Leave the new audio segment intact until final transcription.
+        if self.current and not self.current.done() and not self.current.cancelling() and not self.stop.is_set():
             self.stop.set()
-            self.current.cancel()
+            if self.controlling:
+                self.observation=self.subject=self.receipt=self.pending=None
+            else:self.current.cancel()
             emit(state='Listening')
 
-    async def review_steps(self,commands):
+    def record(self,action,result):
+        if self.stop.is_set():return
+        # Only a local postcondition can produce a receipt. No screen or typed text.
+        ref=action.get('ref') if isinstance(action,dict) and action.get('verb') in ('minimize','restore','hide') else None
+        verified=result in ('Minimized.','Restored.','Hidden.','Text verified.','Scroll verified.','Verified the remaining step.',
+                            'Control change verified.','Pointer position verified.','Selection verified.','Drop position verified.','Menu change verified.')
+        if isinstance(result,str) and (result.startswith(('Focused ','Opened ')) or
+            re.fullmatch(r'Verified all [2-8] steps\.',result)):verified=True
+        self.receipt=(time.monotonic(),ref,result if verified else None)
+
+    async def report_result(self):
+        if not self.receipt or time.monotonic()-self.receipt[0]>120:
+            await self.tell('No recent action to verify.')
+            return
+        _,ref,result=self.receipt
+        if ref:
+            state=await self.window_request({'ref':ref,'verb':'state'})
+            await self.tell(state or 'I couldn’t verify that window.')
+        elif result=='Text verified.':
+            await self.tell(await self.window_request('', 'text_state'))
+        elif result:
+            await self.tell('At the time of the action, I verified the change.')
+        else:await self.tell('I couldn’t verify the last action.')
+
+    async def capabilities(self):
+        self.hist[self.name].clear()
+        self.subject=None
+        answer=await self.window_request('', 'local/capabilities')
+        await self.tell(answer)
+
+    async def run_plan(self,action):
+        run=self.plan.begin(action)
+        if not run:return 'Plan changed or expired. Review it again.'
+        stop=self.stop
+        stop.checkpoint=run.checkpoint
+        try:
+            return await direct(action,stop,'steps')
+        finally:
+            del stop.checkpoint
+            self.plan.finish(run)
+
+    def publish_review(self,action,label,state='Review',**extra):
+        self.pending=(action,time.monotonic())
+        self.review_id=secrets.token_hex(16)
+        emit(answer=label,pending=label,state=state,reviewID=self.review_id,**extra)
+
+    async def plan_request(self,simple):
+        reply=self.plan.command(simple)
+        if reply is not None:
+            self.observation=self.subject=self.receipt=None
+            self.drop_control()
+            if isinstance(reply,list):await self.review_steps(reply,resuming=True)
+            else:await self.tell(reply)
+            return True
+        intent=plan_session.command(simple,self.plan.active())
+        if not intent:return False
+        self.observation=self.subject=self.receipt=None
+        kind,edit=intent
+        if not self.plan.active() or kind in ('pause','status'):
+            paused='Paused. ' if kind=='pause' and self.plan.active() else ''
+            await self.tell(paused+self.plan.status())
+            return True
+        commands=self.plan.revise(*edit) if edit else steps.normalize(self.plan.remaining)
+        if not commands:
+            await self.tell('Name one unstarted step and a safe replacement, or give a new plan.')
+            return True
+        await self.review_steps(commands,resuming=True)
+        return True
+
+    async def review_steps(self,commands,*,resuming=False):
+        if commands and not resuming and not self.plan.new():
+            await self.tell('Task board full. Cancel a task first.')
+            return
         if not commands:
             emit(answer='Try 2–8 simple steps, such as “Open Notes, then scroll down”. Sensitive actions need separate review.')
             return
+        target=''
         if not commands[0].startswith(('open ','focus ','show ','switch to ')):
             self.controlling=True
-            try:guard=await direct('',self.stop,'remember')
+            try:guard=await direct(commands,self.stop,'remember')
             finally:self.controlling=False
             if self.stop.is_set():return
             if guard!='ready':
                 emit(answer=guard)
                 return
-        detail='\n'.join(f'{i}. {step}' for i,step in enumerate(commands,1))
-        self.pending=(commands,time.monotonic())
-        emit(answer=detail,pending=detail,state=f'Review {len(commands)} steps',reviewSteps=True)
+            if resuming:
+                # A resume has no inherited target or approval. Speak the
+                # newly pinned app and verify it before offering a new review.
+                current=await self.window_request(check='identify')
+                if (not isinstance(current,dict) or not current.get('ref') or
+                    await self.window_request(commands,'verify')!='ready'):
+                    await self.tell('Focus the intended window and ask to resume again.')
+                    return
+                target='In '+current['name']+'. '
+        if self.stop.is_set() or (resuming and not self.plan.active()):return
+        self.plan.review(commands,self.plan.done)
+        detail=target+'\n'.join(f'{i}. {step}' for i,step in enumerate(commands,self.plan.done+1))
+        state='Review 1 step' if len(commands)==1 else f'Review {len(commands)} steps'
+        self.publish_review(commands,detail,state,reviewSteps=True)
         # Spoken review includes the actual steps, except private dictated text.
         labels=['Type your text' if step.startswith('type ') else step for step in commands]
-        await self.read('. '.join(labels)+'. Say confirm or cancel.')
+        await self.read(target+'. '.join(labels)+'. Say confirm or cancel.')
 
     async def window_request(self,action=None,check='reference'):
         self.controlling=True
@@ -462,8 +514,105 @@ class Assistant:
         if isinstance(current,dict) and current.get('ref'):
             self.subject=(current['name'],current['ref'],time.monotonic())
 
-    async def context_answer(self,simple,command=None):
+    async def show_observation(self,op,result):
+        if self.stop.is_set():return
+        # Store only a read-only operation, never the user's utterance, pixels or text.
+        if op in ('read','summary','pdf_title','pdf_read','cursor','changes'):
+            self.observation=(op,time.monotonic())
+            self.hist[self.name].clear()
+        emit(**result)
+        if not result.get('overlay'):await self.read(result['answer'][:520])
+
+    def drop_control(self):
+        if self.control:
+            emit(overlay={'kind':'untrack','anchor':self.control})
+            if driver and driver.returncode is None:
+                self.forgetting=asyncio.create_task(self.release_control(self.control))
+        self.control=None
+        self.control_verified=False
+
+    async def release_control(self,token):
+        try:await direct(dict(op='forget',token=token),asyncio.Event(),'control')
+        except (Problem,OSError):pass
+
+    async def track_control(self,token,initial):
+        # Never cancel a shared, in-flight driver read. Check the generation
+        # again after every await so an old mark cannot return after Stop.
+        last=initial
+        while self.control==token:
+            await asyncio.sleep(.38)
+            if self.control!=token:return
+            if self.controlling or driver_lock.locked():continue
+            try:
+                result=await direct(dict(op='track',token=token),asyncio.Event(),'control')
+            except Exception:
+                result=None
+            if self.control!=token:return
+            if not isinstance(result,dict) or result.get('token')!=token or not result.get('overlay'):
+                self.drop_control()
+                return
+            if result['overlay']!=last:
+                last=result['overlay']
+                emit(overlay=dict(last,anchor=token,update=True))
+
+    async def control_request(self,simple,approved=None):
+        mark=control_dialog.mark_request(simple,self.screen.live) if not approved else None
+        op=control_dialog.followup(simple) if not approved else approved['op']
+        if self.control and (simple=='what about now' or
+                            self.control_verified and grounding.intent(simple)=='result'):
+            op='state'
+        if not mark and not op:
+            self.drop_control()
+            return False
+        self.hist[self.name].clear()
+        self.subject=self.receipt=None
+        if mark:
+            label,kind=mark
+            if label.casefold() in ('that','it','this'):
+                if not self.control:return False
+                result=await self.window_request(dict(op='track',token=self.control,kind=kind),'control')
+                if isinstance(result,dict) and result.get('token')==self.control:
+                    emit(overlay=dict(result['overlay'],anchor=self.control),answer=result['answer'])
+                    return True
+                self.drop_control()
+                await self.tell('The control changed. Point it out again.')
+                return True
+            self.drop_control()
+            result=await self.window_request(dict(op='locate',kind=kind,label=label),'control')
+            if self.stop.is_set():return True
+            if not isinstance(result,dict) or not result.get('token'):
+                # Vision may mark text. A pixel match alone never enables a click.
+                if simple.lower().startswith('show me ') and not simple.lower().startswith('show me where '):
+                    await self.show_observation(None,await self.screen.request('find',target=label,kind=kind))
+                    return True
+                return False
+            self.control=result['token']
+            emit(overlay=dict(result['overlay'],anchor=self.control),answer=result['answer'])
+            self.tracker=asyncio.create_task(self.track_control(self.control,result['overlay']))
+            await self.read(result['answer'])
+            return True
+        if not self.control or (approved and approved['token']!=self.control):
+            await self.tell('Point out the control first.')
+            return True
+        request=dict(op=op,token=self.control)
+        if approved:request['review']=approved['review']
+        elif op!='state' and (not self.auto or self.spoken_overlap):request['preview']=True
+        result=await self.window_request(request,'control')
+        if self.stop.is_set():return True
+        if not isinstance(result,dict) or result.get('token')!=self.control:
+            self.drop_control()
+            await self.tell(result['answer'] if isinstance(result,dict) else 'I couldn’t verify that control.')
+        elif result.get('review'):
+            self.publish_review(dict(op=op,token=self.control,review=result['review']),result['answer'])
+            await self.read(result['answer']+'. Say confirm or cancel.')
+        else:
+            if op!='state':self.control_verified=result.get('verified',False)
+            await self.tell(result['answer'])
+        return True
+
+    async def context_answer(self,simple,command=None,*,identify=False):
         verb,target=command or (None,None)
+        if self.subject and time.monotonic()-self.subject[2]>120:self.subject=None
         if verb and target is not None:
             self.subject=None
             current=await self.window_request({'name':target,'verb':verb},'identify')
@@ -473,25 +622,25 @@ class Assistant:
                 return True
             self.subject=(current['name'],current.get('ref'),time.monotonic())
             self.hist[self.name].clear()
-        elif not verb and (brief_question(simple) or local_question(simple)=='active'):
+        elif not verb and (identify or brief_question(simple) or local_question(simple)=='active'):
+            self.subject=None
             current=await self.window_request(check='identify')
             if self.stop.is_set():return True
             if not isinstance(current,dict):
-                emit(answer=current or 'No active app.')
+                await self.tell(current or 'No active app.')
                 return True
             self.subject=(current['name'],current.get('ref'),time.monotonic())
             self.hist[self.name].clear()
             emit(answer=current['name'])
             await self.read(current['name'])
             return True
-        if self.subject and time.monotonic()-self.subject[2]>120:self.subject=None
         details=bool(self.subject and re.fullmatch(
             r'(?:tell me more|more details|describe (?:it|that)|what else|read it|what does it say)',simple,re.I))
         if not (verb or details):
             self.subject=None
             return False
         if not self.subject or not self.subject[1]:
-            await self.tell('Which window?' if not self.subject else 'Allow Accessibility for Moot.')
+            await self.tell('Which window?' if not self.subject else 'I couldn’t verify a window for '+self.subject[0]+'. Check focus and Accessibility.')
             return True
         name,ref,_=self.subject
         action={'ref':ref,'verb':verb or 'verify'}
@@ -499,20 +648,23 @@ class Assistant:
             if await self.window_request(action)!='ready':
                 emit(answer='Bring that window to the front.')
                 return True
-            result=await self.screen.request('read' if simple.lower() in ('read it','what does it say') else 'summary')
-            if not self.stop.is_set():
-                emit(**result)
-                await self.read(result['answer'][:520])
+            op='read' if simple.lower() in ('read it','what does it say') else 'summary'
+            result=await self.screen.request(op)
+            if self.stop.is_set():return True
+            if await self.window_request(action)!='ready':
+                await self.tell('The window changed while I was reading.')
+                return True
+            await self.show_observation(op,result)
             return True
         if not self.auto or self.spoken_overlap or not safe_direct(verb+' '+name):
             label=verb.capitalize()+' '+name
-            self.pending=(action,time.monotonic())
-            emit(answer=label,pending=label,state='Review')
+            self.publish_review(action,label)
             await self.read(label+'. Say confirm or cancel.')
             return True
         emit(state='Acting')
         result=await self.window_request(action)
         if self.stop.is_set():return True
+        self.record(action,result)
         if result in ('Minimized.','Restored.','Hidden.'):
             emit(answer=result)
         else:
@@ -525,8 +677,7 @@ class Assistant:
         if isinstance(request,str):
             await self.tell(request)
             return
-        self.pending=(request,time.monotonic())
-        emit(answer=request.label,pending=request.label,state='Review')
+        self.publish_review(request,request.label)
         await self.read(request.label.splitlines()[0]+'. Say confirm or cancel.')
 
     async def use_skill(self,request):
@@ -540,16 +691,54 @@ class Assistant:
         if self.stop.is_set():return
         # A manual can inform a suggestion. It cannot directly drive the Mac.
         if isinstance(proposal,list):
+            if any(step.lower().startswith('type ') for step in proposal):
+                await self.tell('Please dictate the text directly.')
+                return
             await self.review_steps(proposal)
         elif proposal:
             await self.review_action(proposal)
         else:
-            await self.tell(reply)
+            if reply=='LOCAL_STATUS' or grounding.unsupported_claim(reply):await self.capabilities()
+            else:await self.tell(reply)
 
-    async def review_action(self,proposal):
-        self.pending=(proposal,time.monotonic())
-        emit(answer=proposal,pending=proposal,state='Review')
+    async def review_action(self,proposal,*,explicit=False):
+        if handoff.protected(proposal):
+            await self.tell(handoff.MESSAGE)
+            return
+        if not allowed(proposal) or not proposal.isprintable():
+            await self.tell('Name one visible control or use plain text.')
+            return
+        if not explicit and (steps._sensitive(proposal) or proposal.lower().startswith(('type ','drag ','middle ','middle-','move '))):
+            await self.tell('Please request that action directly and name its target.')
+            return
+        target=await self.window_request(proposal,'remember')
+        if self.stop.is_set():return
+        if not isinstance(target,dict) and target!='ready':
+            await self.tell(target or 'I couldn’t verify that target.')
+            return
+        if isinstance(target,dict) and target.get('requiresExplicit') and not explicit:
+            await self.tell('Name that control directly before I can review it.')
+            return
+        suffix=' in '+target['app'] if isinstance(target,dict) else ''
+        if isinstance(target,dict) and target.get('warning'):suffix+=' · '+target['warning']
+        if steps._sensitive(proposal) and not proposal.lower().startswith('type '):
+            suffix+='. Check the destination and contents before confirming.'
+        self.publish_review(proposal,proposal+suffix)
         label='Type your text' if proposal.lower().startswith('type ') else proposal
+        await self.read(label+suffix+'. Say confirm or cancel.')
+
+    async def field_key(self,key):
+        self.subject=None
+        if not key:
+            await self.tell('I can select text and move the caret. Name a visible control for other actions.')
+            return
+        proof=await self.window_request(dict(key=key,preview=True),'key')
+        if self.stop.is_set():return
+        if not isinstance(proof,dict) or not proof.get('nonce'):
+            await self.tell(proof or 'Focus the intended field first.')
+            return
+        label='Press '+key+' in '+proof['app']
+        self.publish_review(dict(key=key,nonce=proof['nonce']),label)
         await self.read(label+'. Say confirm or cancel.')
 
     async def menu(self,action):
@@ -562,19 +751,29 @@ class Assistant:
         request={'ref':target['ref'],'verb':'menu','menu':action}
         if not self.auto or self.spoken_overlap:
             label=action.capitalize()+' in '+target['name']
-            self.pending=(request,time.monotonic())
-            emit(answer=label,pending=label,state='Review')
+            self.publish_review(request,label)
             await self.read(label+'. Say confirm or cancel.')
             return
         emit(state='Acting')
         result=await self.window_request(request)
         if self.stop.is_set():return
-        if result=='Menu action sent.':emit(answer=result)
+        self.record(request,result)
+        if result=='Menu change verified.':emit(answer=result)
         else:await self.tell(result)
 
     async def task(self,t,action='',check=False):
         name=self.name
         try:
+            previous,self.observation=self.observation,None
+            if isinstance(action,dict) and 'openLink' in action:
+                await self.tell(await self.window_request(dict(op='open',token=action['openLink']),'link'))
+                return
+            if isinstance(action,dict) and 'numbers' in action:
+                await self.navigation.numbers(self,action['numbers'])
+                return
+            if isinstance(action,triggers.Review):
+                await self.triggers.activate(self,action)
+                return
             if isinstance(action,SkillRequest):
                 await self.use_skill(action)
                 return
@@ -582,23 +781,83 @@ class Assistant:
                 emit(state='Acting',pending='',answer='Running tool…')
                 await self.tell(await action.execute())
                 return
+            if isinstance(action,dict) and action.get('review') and action.get('token'):
+                await self.control_request('',action)
+                return
             if action or check:
+                self.drop_control()
                 self.controlling=True
                 emit(state='Acting',answer='Checking the focused window…',pending='')
                 try:
                     if isinstance(action,dict):
-                        result=await direct(action,self.stop,'reference')
+                        result=await direct(action,self.stop,'key' if action.get('key') else 'reference')
                     elif isinstance(action,list):
-                        result=await direct(action,self.stop,'steps')
+                        result=await self.run_plan(action)
                     else:result=await asyncio.wait_for(desktop(action,self.stop,check),190)
                 finally:self.controlling=False
                 if self.stop.is_set():return
+                if not check:self.record(action,result)
                 await self.remember_opened(result)
+                if self.stop.is_set():return
                 emit(answer=result)
                 await self.read(result)
                 return
             emit(heard=t,answer='',pending='',state='Thinking')
             simple=request_text(t)
+            if await self.navigation.handle(self,simple):return
+            if await self.triggers.request(self,simple):return
+            if (setting:=settings_pages.parse(simple)):
+                self.drop_control()
+                self.subject=self.receipt=None
+                result=await self.window_request(setting,'settings')
+                if self.stop.is_set():return
+                if isinstance(result,dict):
+                    emit(**result)
+                    await self.read(result['answer'])
+                else:await self.tell(result)
+                return
+            if (link:=link_actions.parse(simple)):
+                self.drop_control()
+                self.subject=self.receipt=None
+                offer=await self.window_request(dict(op='preview',label=link),'link')
+                if self.stop.is_set():return
+                if isinstance(offer,dict) and offer.get('token'):
+                    self.publish_review(dict(openLink=offer['token']),offer['label'])
+                    await self.read(offer['label']+'. Say confirm or cancel.')
+                else:await self.tell(offer or 'Name one visible documentation link.')
+                return
+            if (ink:=diagram.command(simple)) is not None:
+                self.drop_control()
+                self.subject=self.receipt=None
+                await self.show_observation(None,ink)
+                return
+            if not steps.looks_like_plan(simple) and await self.control_request(simple):return
+            self.drop_control()
+            if await self.plan_request(simple):return
+            if simple=='what about now' and previous and time.monotonic()-previous[1]<=120:
+                self.subject=self.receipt=None
+                op=previous[0]
+                if op=='changes' and not self.screen.live:
+                    await self.tell('Screen watching is off.')
+                    return
+                await self.show_observation(op,await self.screen.request(op))
+                return
+            intent=grounding.intent(simple)
+            # “Can you read the text on my screen?” requests an observation.
+            # “Can you see my screen?” asks about current capabilities.
+            if (not allowed(simple) and not steps.looks_like_plan(simple)
+                    and not screen_intent(simple) and not re.match(r'^(?:watch|stop watching|follow|monitor|point|circle|draw|highlight)\b',simple,re.I)):
+                intent=grounding.intent(t) or intent
+            if intent=='result' or (simple=='what about now' and self.receipt):
+                await self.report_result()
+                return
+            self.receipt=None
+            if intent=='capabilities':
+                await self.capabilities()
+                return
+            if intent=='focus' or (simple=='what about now' and self.subject):
+                await self.context_answer(simple,identify=True)
+                return
             choice=sequence_voice.interpret(simple)
             if choice:
                 self.subject=None
@@ -609,6 +868,23 @@ class Assistant:
             if steps.looks_like_plan(simple):
                 self.subject=None
                 await self.review_steps(steps.plan(simple))
+                return
+            lookup=app_question(simple)
+            if lookup:
+                self.subject=None
+                self.hist[name].clear()
+                target,status=lookup
+                current=await self.window_request({'name':target,'verb':'installed' if status=='installed' else 'running'},'identify')
+                if self.stop.is_set():return
+                if isinstance(current,dict):
+                    if current.get('ref'):
+                        self.subject=(current['name'],current['ref'],time.monotonic())
+                    await self.tell('Yes.')
+                else:await self.tell(current)
+                return
+            key=key_actions.parse(simple)
+            if key is not None:
+                await self.field_key(key)
                 return
             menu=menu_actions.canonical(simple)
             if menu:
@@ -630,18 +906,22 @@ class Assistant:
                 emit(watching=self.screen.live)
                 raise
             if screen:
-                emit(**screen)
-                if not screen.get('overlay') and not self.stop.is_set():await self.read(screen['answer'][:520])
+                await self.show_observation(screen_intent(simple),screen)
                 return
             query=local_question(simple)
             if query:
+                if query=='read':
+                    await self.show_observation('read',await self.screen.request('read'))
+                    return
+                if query in ('count','apps','list') and re.search(r'\b(?:display|monitor|screen)\b',simple,re.I):
+                    query+='/display'
                 self.controlling=True
                 try:
-                    answer=await direct('',self.stop,'local/'+query,query=='read')
+                    answer=await direct('',self.stop,'local/'+query)
                 finally:self.controlling=False
                 if self.stop.is_set():return
                 emit(answer=answer)
-                if query!='read' or simple.lower().startswith('read '):await self.read(answer[:520])
+                await self.read(answer[:520])
                 return
             if allowed(simple) and self.auto and not self.spoken_overlap and safe_direct(simple):
                 self.controlling=True
@@ -651,7 +931,9 @@ class Assistant:
                 finally:self.controlling=False
                 if self.stop.is_set():return
                 if result is not None:
+                    self.record(simple,result)
                     await self.remember_opened(result)
+                    if self.stop.is_set():return
                     emit(answer=result)
                     return
             if allowed(simple):
@@ -662,12 +944,20 @@ class Assistant:
                 followup=re.match(r"^(?:and |why[?!.]*$|go on|continue|tell me more|what about |explain that|repeat that|say that again|can you repeat)",t,re.I)
                 if not followup:self.hist[name].clear()
                 reply,proposal=await ask(name,t,tuple(self.hist[name]) if followup else ())
+                if self.stop.is_set():return
+                if reply=='LOCAL_STATUS' or grounding.unsupported_claim(reply):
+                    await self.capabilities()
+                    return
+                if proposal and (re.match(r"^(?:who|what|how|when|where|why|which|don['’]t|do not|never)\b",simple,re.I)
+                                 or isinstance(proposal,list) and any(step.lower().startswith('type ') for step in proposal)):
+                    await self.tell('Name the action directly if you want me to do it.')
+                    return
                 self.hist[name].extend([{'role':'user','content':t},{'role':'assistant','content':json.dumps({'reply':reply,'action':proposal})}])
             if isinstance(proposal,list):
                 await self.review_steps(proposal)
                 return
             if proposal:
-                await self.review_action(proposal)
+                await self.review_action(proposal,explicit=allowed(simple) and proposal==simple)
             elif reply:
                 emit(answer=reply)
                 await self.read(reply)
@@ -678,21 +968,56 @@ class Assistant:
         except Exception as ex:emit(answer='Could not finish. Check the connection and Mac permissions. '+type(ex).__name__)
         finally:
             if self.current is asyncio.current_task():self.ready()
+    async def readback(self,text):
+        try:
+            await self.read('You asked me to type '+text+'. Say confirm or cancel.')
+        finally:self.ready()
+
     async def start(self,t,check=False):
+        owner=self.start_owner=object()
+        async def drain():
+            # Stop, microphone changes, or a newer turn can arrive while an
+            # old command releases inputs. Only this request may resume.
+            task=self.current
+            epoch,segment=self.epoch,self.segment
+            try:await asyncio.shield(task)
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling():raise
+            return (owner is self.start_owner and task is self.current and
+                    epoch==self.epoch and segment==self.segment)
         cmd=t.strip(' !?.').lower()
         if self.spoken_overlap or re.search(r'\b(?:screen|window|display|pdf)\b',cmd):
             self.hist[self.name].clear()
-        if cmd in ('stop','cancel','never mind','nevermind','stop moot','moot stop'):
+        challenge=handoff.request(t)
+        if challenge or cmd in ('stop','cancel','never mind','nevermind','stop moot','moot stop'):
+            self.triggers.off()
+            self.navigation.clear()
             self.cancel()
             self.hist.clear()
-            self.skills.clear()
-            self.subject=None
+            self.skills.clear();self.plan.clear();self.drop_control()
+            self.observation=self.subject=self.receipt=None
             await self.screen.close()
-            emit(answer='Stopped.',watching=False,overlay=dict(kind='finish'))
+            emit(answer=challenge or 'Stopped.',watching=False,overlay=dict(kind='finish'))
             return
+        if self.controlling and self.current and cmd not in ('confirm','confirm action','run action'):
+            self.stop.set()
+            self.observation=self.subject=self.receipt=self.pending=None
+            if not await drain():return
         if self.controlling:
             self.cancel()
             emit(answer='Stopping Moot. Repeat after it stops.')
+            return
+        if cmd in ('read back my text','read back the text','read back my dictation'):
+            if not self.pending or time.monotonic()-self.pending[1]>45:
+                if self.pending:self.cancel()
+                emit(answer='No current dictation to read back.')
+                return
+            draft=self.pending[0]
+            if not isinstance(draft,str) or not draft.lower().startswith('type '):
+                emit(answer='No current dictation to read back.')
+                return
+            if self.current and not self.current.done():return
+            self.current=asyncio.create_task(self.readback(draft[5:]))
             return
         proposal=''
         if cmd in ('confirm','confirm action','run action') and not check:
@@ -703,13 +1028,12 @@ class Assistant:
             proposal=self.pending[0]
         elif not t and not check:return
         self.cancel()
-        if self.current:
-            try:await self.current
-            except asyncio.CancelledError:pass
+        if self.current and not await drain():return
         self.stop=asyncio.Event()
         self.current=asyncio.create_task(self.task(t,proposal,check))
-    async def partial(self,x,epoch):
-        segment=self.segment
+    async def partial(self,x,epoch,segment=None):
+        if segment is None:segment=self.segment
+        if segment!=self.segment or epoch!=self.epoch:return
         try:
             if self.ear.fast_model is None:text=await asyncio.to_thread(self.ear.decode,x)
             else:text=await asyncio.to_thread(self.ear.decode,x,True)
@@ -719,18 +1043,40 @@ class Assistant:
                 and not self.gate.resembles_output(text,self.interrupted_text)):
                 self.last_interim=text
                 emit(heard=text,answer='',state='Listening')
-        except Exception:pass
+        except (RuntimeError, ValueError, OSError):
+            # Interim text is optional. Never reuse a failed partial decode.
+            if epoch==self.epoch and segment==self.segment:self.last_interim=''
 
-    async def recognize(self,x,epoch,overlap=''):
+    async def recognize(self,x,epoch,overlap='',segment=None,review=None):
+        def stale():
+            return (epoch!=self.epoch or not self.mic or
+                    (segment is not None and segment!=self.segment))
         try:
-            if not self.current or self.current.done():emit(state='Transcribing')
-            line=await asyncio.to_thread(self.ear.decode,x)
-            if epoch!=self.epoch or not self.mic:return
-            if self.playing and not (self.current and self.current.cancelling()):return
-            line=transcript(line)
+            # Keep consuming microphone packets while decoding. Coalesce queued
+            # turns here, before scheduling work on the native decoder.
+            async with self.decode_lock:
+                if stale():return
+                if not self.current or self.current.done():emit(state='Transcribing')
+                raw=await asyncio.to_thread(self.ear.decode,x)
+            if stale():return
+            line=transcript(raw)
             cmd=line.lower().strip(' .!?')
-            if overlap and cmd in ('confirm','confirm action','run action'):
+            approve=cmd in ('confirm','confirm action','run action')
+            stop=cmd in ('cancel','stop','stop moot','moot stop','never mind','nevermind')
+            if stop:
+                await self.start(line)
+            elif approve and (overlap or self.playing):
                 emit(answer='Say confirm again after playback.',state='Repeat confirm' if self.pending else 'Listening')
+            elif self.playing and not (self.current and self.current.cancelling()):return
+            elif line and line!=' '.join(raw.split()):
+                # Removing a caption could remove negation or part of a
+                # target. Never pass a shortened command to any action path.
+                emit(answer='I couldn’t hear the whole request. Please repeat it.')
+                if approve and self.pending:emit(state='Repeat confirm')
+                else:self.ready()
+            elif approve and (raw.lower().strip(' .!?')!=cmd or
+                              (segment is not None and self.pending and review!=(id(self.pending),self.pending[1]))):
+                emit(answer='Please review the current action and confirm again.',state='Repeat confirm' if self.pending else 'Listening')
             elif overlap and self.gate.resembles_output(line,overlap):
                 self.ready()
             elif line and cmd not in ('thank you','thanks for watching','you'):
@@ -740,10 +1086,16 @@ class Assistant:
                 if self.last_interim:emit(heard='',answer='')
                 self.last_interim=''
                 self.ready()
-        except Exception:emit(answer='Speech recognition failed. Type your request.');self.ready()
+        except Exception:
+            if not stale():
+                emit(answer='Speech recognition failed. Please repeat your request.')
+                self.ready()
 
     async def handle(self,m):
         op=m['op']
+        if op=='motion':
+            await self.triggers.frame(self,m)
+            return
         if op=='audio' and self.diagnostic:
             if self.duration<4:
                 x=np.frombuffer(base64.b64decode(m['data']),dtype='<f4')
@@ -759,43 +1111,102 @@ class Assistant:
                 if m['status']=='began':self.gate.started=time.monotonic()
                 else:self.playback.set_result(m['status'])
             return
+        if op=='cue':
+            if self.mic:self.cue_gate.prepare_cue(base64.b64decode(m['wave'],validate=True))
+            return
         if op=='audio':
-            if self.mic and (not self.hearing or self.hearing.done()):
+            if self.mic:
                 rate=m['rate']
                 if not 8000<=rate<=192000:return
                 pcm=resample(np.frombuffer(base64.b64decode(m['data']),dtype='<f4'),rate)
-                if not len(pcm):return
-                pcm=self.gate.filter(pcm)
+                if not len(pcm) or not np.isfinite(pcm).all():return
+                # A button tone can play over both speech and the user's
+                # correction. Project the tone out without muting the input.
+                pcm=self.gate.filter(self.cue_gate.filter(pcm))
+                if await self.triggers.audio(self,pcm):return
                 if self.gate.text and not self.interrupted_text and np.mean(pcm*pcm)>.0055**2:
                     self.interrupted_text=self.gate.text
+                # The speech detector needs several packets to fire. All
+                # retained pre-roll must belong to the same eligible review.
+                decoding=self.hearing and not self.hearing.done()
+                eligible=(self.pending and time.monotonic()-self.pending[1]<=45
+                          and (not (decoding or self.playing or self.gate.text or self.gate.echo_present)
+                               or np.mean(pcm*pcm)<.0015**2))
+                review=(id(self.pending),self.pending[1]) if eligible else None
+                if self.review_packets!=review:
+                    self.review_packets=review
+                    self.review_samples=0
+                if review:self.review_samples+=len(pcm)
+                was_voiced=self.ear.voiced
+                discarding=self.ear.discarding
                 x=self.ear.add(pcm.tobytes(),16000,bool(self.interrupted_text))
-                began=self.gate.onset(pcm)
+                if self.ear.discarding:
+                    if not discarding:
+                        self.segment+=1
+                        self.interrupted_text=self.last_interim=''
+                        self.gate.reset()
+                        emit(heard='',answer='That request was too long. Pause, then try a shorter request.')
+                        self.ready()
+                    return
+                if self.ear.voiced and not was_voiced:
+                    self.review_at_onset=review if self.review_samples>=self.ear.total else None
+                    if decoding:
+                        self.segment+=1
+                        self.last_interim=''
+                if self.ear.voiced and self.gate.text and not self.interrupted_text:
+                    self.interrupted_text=self.gate.text
+                # A short control sound can resemble one voiced impulse.
+                # Require more than 80 ms of speech before taking over.
+                began=self.gate.onset(pcm) and self.ear.voiced>1280
                 if self.ear.detector is not None:
-                    began=self.ear.voiced>=1152 and self.ear.probability>=.32
+                    began=self.ear.voiced>1280 and self.ear.probability>=.32
                 if began and self.current and not self.current.done() and not self.current.cancelling():
                     self.interrupt()
                 if began and not self.last_interim and not self.pending and not self.controlling:
                     self.last_interim='…'
                     emit(heard='…',answer='',state='Listening')
+                if (self.ear.voiced and self.last_interim and self.last_interim!='…'
+                        and self.screen.process is None and not self.pending
+                        and (not self.prewarm or self.prewarm.done()) and screen_intent(self.last_interim)):
+                    # Warm imports after a previous Stop. No requests, captures,
+                    # provider calls or desktop actions based on interim text.
+                    async def prepare(epoch):
+                        async with self.screen._serial:
+                            if self.mic and self.epoch==epoch and self.screen.process is None:
+                                try:await self.screen.warm()
+                                except (OSError,asyncio.TimeoutError):pass
+                    self.prewarm=asyncio.create_task(prepare(self.epoch))
                 if x is not None:
                     self.segment+=1
-                    self.hearing=asyncio.create_task(self.recognize(x,self.epoch,self.interrupted_text))
+                    self.hearing=asyncio.create_task(self.recognize(
+                        x,self.epoch,self.interrupted_text,self.segment,self.review_at_onset))
                     self.interrupted_text=''
                     self.gate.reset()
                 elif not self.ear.voiced:
                     self.interrupted_text=''
-                elif self.ear.voiced>=3900 and self.ear.quiet<1600 and time.monotonic()-self.last_preview>.24 and (not self.preview or self.preview.done()):
+                    if was_voiced and self.last_interim:
+                        self.segment+=1
+                        self.last_interim=''
+                        emit(heard='')
+                        self.ready()
+                elif (self.ear.voiced>=3000 and self.ear.quiet<1600 and not self.pending and
+                      time.monotonic()-self.last_preview>.20 and (not self.preview or self.preview.done())):
                     self.last_preview=time.monotonic()
-                    self.preview=asyncio.create_task(self.partial(np.concatenate(self.ear.parts)[-128000:],self.epoch))
+                    self.preview=asyncio.create_task(self.partial(np.concatenate(self.ear.parts)[-128000:],self.epoch,self.segment))
         elif op=='mic':
+            self.cue_gate=SpeechGate()
+            self.review_packets=self.review_at_onset=None
+            self.review_samples=0
             marker=V/'microphone-test-once'
             self.diagnostic=m['on'] and marker.exists() and time.time()-marker.stat().st_mtime<120
             if self.diagnostic:
                 marker.unlink()
                 self.duration=self.rms=0
                 emit(answer='Testing the microphone for four seconds. No audio is saved.')
-            if self.playing:self.interrupt()
+            if self.playing or (not m['on'] and self.controlling):self.interrupt()
             self.duplex=m.get('duplex',False)
+            if not m['on'] or self.diagnostic:self.triggers.off()
+            elif not self.mic:self.triggers.listen()
             self.mic=m['on'];self.epoch+=1;self.ear.clear()
             self.last_interim=''
             self.segment+=1
@@ -804,42 +1215,98 @@ class Assistant:
             if not self.current or self.current.done():self.ready()
         elif op=='options':
             if m['provider']!=self.name:
-                self.skills.clear()
-                self.subject=None
+                self.triggers.off()
+                self.navigation.clear()
+                self.skills.clear();self.plan.clear();self.drop_control()
+                self.observation=self.subject=self.receipt=None
                 self.cancel()
             self.auto=m.get('auto',True)
             self.name=m['provider'];self.voice=m['voice']
         elif op in ('stop','clear'):
+            self.triggers.off()
+            self.navigation.clear()
             self.cancel()
             self.hist.clear()
-            self.skills.clear()
-            self.subject=None
+            self.skills.clear();self.plan.clear();self.drop_control()
+            self.observation=self.subject=self.receipt=None
             await self.screen.close()
             emit(watching=False,overlay=dict(kind='clear' if op=='clear' else 'finish'))
             if op=='clear':self.hist.clear()
             emit(heard='' if op=='clear' else 'Stopped',answer='')
-        elif op=='send':
+        elif op=='approve':
+            if not self.pending or not self.review_id or self.review_id!=m.get('reviewID'):
+                emit(state='Review again' if self.pending else 'Ready',answer='The review changed. Check the current request.')
+                return
             self.spoken_overlap=False
-            await self.start(m['text'].strip()[:2000])
+            await self.start('confirm')
+        elif op=='dismiss':
+            if m.get('anchor')=='numbers':
+                self.navigation.hide()
+                return
+            if self.control and self.control==m.get('anchor'):self.drop_control()
+        elif op=='send':
+            text=m['text'].strip()[:2000]
+            if self.pending and text.strip(' !?.').lower() in ('confirm','confirm action','run action'):
+                await self.handle(dict(op='approve',reviewID=m.get('reviewID')))
+                return
+            self.spoken_overlap=False
+            await self.start(text)
         elif op=='check':await self.start('',check=True)
-async def main():
-    assistant=Assistant()
-    await start_driver()
-    await assistant.screen.warm()
-    reader=asyncio.StreamReader()
-    await asyncio.get_running_loop().connect_read_pipe(lambda:asyncio.StreamReaderProtocol(reader),sys.stdin)
-    assistant.ready()
-    warmup=asyncio.create_task(asyncio.to_thread(assistant.ear.warm))
+async def ingress(assistant,reader):
+    # Keep mic, options and Stop in FIFO order. Only a request that can wait
+    # for a previous task to release inputs may yield to the next packet.
+    submission=None
+    async def handle(message):
+        try:await assistant.handle(message)
+        except Exception:emit(answer='Could not process that input.')
+    async def retire_submission():
+        if submission and not submission.done():
+            submission.cancel()
+            await asyncio.gather(submission,return_exceptions=True)
     try:
         while line:=await reader.readline():
-            try:await assistant.handle(json.loads(line))
-            except Exception:emit(answer='Could not process that input.')
+            try:
+                message=json.loads(line)
+                op=message['op']
+                if not isinstance(op,str):raise ValueError
+            except (ValueError,KeyError,TypeError):
+                emit(answer='Could not process that input.')
+                continue
+            if op in ('send','check','approve','stop','clear','mic','options'):
+                await retire_submission()
+            if op in ('send','check','approve') and str(message.get('text','')).strip(' !?.').lower() not in (
+                    'stop','cancel','never mind','nevermind','stop moot','moot stop'):
+                submission=asyncio.create_task(handle(message))
+                # Enter start() in packet order, without blocking the reader
+                # if it reaches the shielded wait for an older action.
+                await asyncio.sleep(0)
+            else:await handle(message)
     finally:
+        await retire_submission()
+        if assistant.prewarm:
+            assistant.prewarm.cancel()
+            await asyncio.gather(assistant.prewarm,return_exceptions=True)
+
+async def main():
+    assistant=Assistant()
+    # Do not announce readiness while the helpers still import macOS frameworks.
+    startup=await asyncio.gather(start_driver(),assistant.screen.warm(),
+                                 asyncio.to_thread(assistant.ear.prepare_detector),return_exceptions=True)
+    reader=asyncio.StreamReader()
+    await asyncio.get_running_loop().connect_read_pipe(lambda:asyncio.StreamReaderProtocol(reader),sys.stdin)
+    if any(isinstance(result,Exception) for result in startup) or not assistant.screen.process:
+        emit(state='Limited',answer='A Mac helper did not start. I’ll retry when requested.')
+    else:assistant.ready()
+    warmup=asyncio.create_task(asyncio.to_thread(assistant.ear.warm))
+    try:
+        await ingress(assistant,reader)
+    finally:
+        assistant.drop_control()
         assistant.cancel()
         if driver and driver.stdin:driver.stdin.close()
         if assistant.current:
             try:await asyncio.wait_for(assistant.current,5)
             except (asyncio.CancelledError,Exception):pass
         await assistant.screen.close()
-        await release_visual()
+        if driver:await retire(driver)
 if __name__=='__main__':asyncio.run(main())

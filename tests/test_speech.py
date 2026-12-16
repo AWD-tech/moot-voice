@@ -20,7 +20,11 @@ async def forbidden(*args,**kwargs):
     raise AssertionError('unexpected external action')
 async def no_driver():pass
 e.start_driver=no_driver
-e.ask=e.direct=e.desktop=forbidden
+async def observe(action,stop,check):
+    if check=='remember' and action=='Click the Save button':return {'app':'Fixture'}
+    return await forbidden()
+e.ask=e.desktop=forbidden
+e.direct=observe
 asyncio.run(e.main())
 """,str(folder),stdin=-1,stdout=-1)
     def send(**m):

@@ -23,7 +23,7 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
     attr=focused_attribute(sys.modules[__name__],{target.pid})
     front=lambda:{target.pid}""")
             (engine.V/'fixture_focus.py').symlink_to(Path(__file__).resolve().parent/'fixture_focus.py'); (engine.V/'quick.py').write_text(fixture)
-            for file in ('steps.py','window_commands.py','menu_actions.py'):(engine.V/file).symlink_to(old[0]/file)
+            for file in ('handoff.py','control_numbers.py','steps.py','window_commands.py','menu_actions.py','app_names.py','effects.py','displays.py'):(engine.V/file).symlink_to(old[0]/file)
             a=engine.Assistant()
             a.voice='off'
             await a.start('Click Cobalt Check then click Show Details')
@@ -44,6 +44,13 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
             await a.start('How many windows do I have open?')
             await a.current
             self.assertTrue(any(' window' in d.get('answer','') for d in events))
+            # Same pipeline as the composer, scoped to a real non-key panel.
+            await a.handle(dict(op='send',text='Identify the focused app'))
+            await a.current
+            self.assertTrue(any(d.get('answer')=='StepsTarget' for d in events),events)
+            await a.handle(dict(op='send',text='Click Cobalt Check'))
+            await a.current
+            self.assertTrue(any(d.get('answer')=='Control change verified.' for d in events),events)
         finally:
             target.terminate()
             stdout,_=target.communicate(timeout=3)
@@ -52,4 +59,4 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
                 await engine.driver.wait()
                 engine.driver=None
             engine.V,engine.emit=old
-        self.assertEqual(stdout.splitlines(),['Checked','Details shown'])
+        self.assertEqual(stdout.splitlines(),['Checked','Details shown','Unchecked'])

@@ -1,6 +1,7 @@
 from fixture_focus import focused_attribute
 """Moot sequence regressions. Set MOOT_TEST_AX=1 to exercise only our temporary NSPanel."""
 import os
+from contextlib import nullcontext
 from pathlib import Path
 import subprocess
 import time
@@ -25,12 +26,16 @@ class CommandTests(unittest.TestCase):
         # Isolate sequence logic from all real desktop APIs.
         q = Mock()
         q.norm = str.casefold
+        q.ready.return_value = True
+        q.objc.autorelease_pool = nullcontext
+        q.input_stamp.return_value = (0,0,0)
         q.front_pid = 41
         q.owners = {41:Mock(), 42:Mock()}
         q.windows = {41:['chat'],42:['notes']}
         q.minimized = set()
         q.hidden = set()
         q.trace = []
+        q.attrs = {}
         def activate(pid):
             q.front_pid = pid
             return True
@@ -45,6 +50,8 @@ class CommandTests(unittest.TestCase):
         q.front.side_effect = lambda:q.front_pid
         q.ax.AXUIElementCreateApplication.side_effect = lambda pid:pid
         def attr(item,key):
+            if (item,key) in q.attrs:
+                return q.attrs[item,key]
             if key == 'FocusedWindow':
                 return q.windows[item][0]
             if key == 'Windows':
@@ -120,6 +127,58 @@ class CommandTests(unittest.TestCase):
             mac.do(1,'restore','window')
         self.assertEqual(q.trace,[('hide','chat')])
 
+    def test_window_changes_require_observable_results(self):
+        for verb in ('minimize','hide'):
+            with self.subTest(verb=verb):
+                q = self._desktop()
+                ref = q.WindowReference()
+                ref.act.side_effect = ('ready', 'Hidden.' if verb=='hide' else 'Minimized.')
+                q.WindowReference.side_effect = lambda:ref
+                with patch.dict('sys.modules', quick=q), patch.object(steps,'time') as clock:
+                    clock.monotonic.side_effect = [0,0,2]
+                    result = steps.execute([verb+' window','switch to Notes'],lambda:False,lambda _:None)
+                self.assertIn('Could not verify the window change', result)
+                q.perform.assert_not_called()
+
+    def test_restore_cannot_claim_success_while_still_minimized(self):
+        q = self._desktop()
+        mac = steps._Mac(q,lambda:False)
+        mac.do(0,'minimize','window')
+        ref = mac.changed['chatgpt'][1]
+        q.front_pid = 41
+        ref.act.side_effect = None
+        ref.act.return_value = 'Restored.'
+        with patch.object(steps,'time') as clock, self.assertRaisesRegex(steps._Halt,'restored window'):
+            clock.monotonic.side_effect = [0,2]
+            mac.do(1,'restore','window')
+        self.assertIn('chatgpt',mac.changed)
+
+    def test_lost_focus_is_not_a_license_to_switch_again(self):
+        q = self._desktop()
+        mac = steps._Mac(q,lambda:False)
+        mac.do(0,'switch to','ChatGPT')
+        q.front_pid = 42
+        with self.assertRaisesRegex(steps._Halt,'focused window changed'):
+            mac.do(1,'switch to','Notes')
+        self.assertEqual(q.perform.call_count,1)
+
+    def test_replaced_document_in_same_window_prevents_next_step(self):
+        q = self._desktop()
+        q.context.return_value = ((0,0,640,480), 'original', 'Editor')
+        def progress(message):
+            if '2/2' in message:
+                q.context.return_value = ((0,0,640,480), 'replacement', 'Editor')
+        with patch.dict('sys.modules',quick=q):
+            result = steps.execute(['switch to ChatGPT','click Options'],lambda:False,progress)
+        self.assertIn('document changed',result)
+        q.find.assert_not_called()
+
+    def test_no_main_window_fallback_for_mutations(self):
+        q = self._desktop()
+        q.attrs[41,'MainWindow'] = 'chat'
+        q.attrs[41,'FocusedWindow'] = None
+        self.assertIsNone(steps._Mac(q,lambda:False)._front())
+
     def test_reviewed_menu_targets(self):
         menu = Mock()
         menu.canonical.side_effect = lambda s:s if s in ('find','new window','zoom in') else None
@@ -137,6 +196,14 @@ class CommandTests(unittest.TestCase):
             menu.perform.side_effect = lambda *args:q.windows[41].insert(0,'different')
             with self.assertRaisesRegex(steps._Halt,'focused window changed'):
                 mac.do(2,'menu','zoom in')
+
+    def test_menu_verification_failure_stops_the_sequence(self):
+        q = self._desktop()
+        with patch.dict('sys.modules',quick=q), patch('menu_actions.perform',return_value='Unverified effect.') as press:
+            result = steps.execute(['menu find','switch to Notes'],lambda:False,lambda _:None)
+        self.assertIn('Unverified effect. No further actions.',result)
+        press.assert_called_once()
+        q.perform.assert_not_called()
 
     def test_sequence_boundaries(self):
         for s in (' and then ', ' then ', ', then ', ', ', '; ', ' and ', '. ', '\n'):
@@ -160,6 +227,8 @@ class CommandTests(unittest.TestCase):
         self.assertFalse(steps.plan('click A'))
         for text in ['click A then erase disk', 'click A then type', 'click B then scroll left',
                      'open file:///tmp/x then scroll down', 'click checkbox then open ../Foo',
+                     'open current window then type "X"', 'switch to this then type "X"',
+                     'show app then click Blue', 'click s e n d then click Blue',
                      'click X then click Submit', 'click X then click Ｓｅｎｄ', 'click X then click S-e-n-d',
                      'click Help then click S\u200bend', 'click X then click Buy', 'click X then click OK',
                      'click X then click Accept', 'click X then click Run', 'click X then click Remove',
@@ -172,16 +241,63 @@ class CommandTests(unittest.TestCase):
 
     def test_hostile_labels(self):
         for extra in ({'Description':'Send message'}, {'Title':'Remove'}, {'Subrole':'AXSecureTextField'},
+                      {'Help':'Send message'}, {'Hidden':True},
+                      {'Identifier':'sendMessageButton'}, {'ProtectedContent':True},
                       {'Title':'Different'}, {'Enabled':None}, {'Title':'Cobalt\u202e'}):
             q = Mock()
             q.attr = lambda el,key:el.get(key)
             element = {'Title':'Cobalt','Description':'Cobalt','Enabled':True,**extra}
             with self.assertRaises(steps._Halt):
                 steps._check_control(q,element,'Cobalt')
+            self.assertIsNone(steps.control_labels(q,element,'Cobalt'))
+
+    def test_click_rechecks_window_display_and_authorization(self):
+        for change in ('window','display','sensitive','role','interrupted'):
+            with self.subTest(change=change):
+                q = self._desktop()
+                xy = (34,58)
+                q.find.return_value = [('control',xy)]
+                q.attrs.update({('control','Role'):'AXButton',('control','Window'):'chat',
+                                ('control','Enabled'):True,('control','Title'):'Options'})
+                if change == 'window':
+                    q.attrs['control','Window'] = 'notes'
+                if change == 'role':
+                    q.attrs['control','Role'] = 'AXMenuItem'
+                q.point.return_value = xy
+                q.on_display.return_value = change != 'display'
+                def hit(*_):
+                    if change == 'sensitive':
+                        q.attrs['control','Identifier'] = 'approvePayment'
+                    if change == 'interrupted':
+                        q.input_stamp.return_value = (0,1,0)
+                    return True
+                q.hit.side_effect = hit
+                with patch.dict('sys.modules',quick=q):
+                    result=steps.execute(['click Options','switch to Notes'],lambda:False,lambda _:None)
+                self.assertIn('No further actions.',result)
+                q.ax.AXUIElementPerformAction.assert_not_called()
+                q.perform.assert_not_called()
+
+    def test_click_requires_target_specific_change_before_continuing(self):
+        import effects
+        q = self._desktop()
+        q.find.return_value = [('control',(12,20))]
+        q.attrs.update({('control','Role'):'AXCheckBox',('control','Window'):'chat',
+                        ('control','Enabled'):True,('control','Title'):'Options',('control','Value'):0})
+        q.point.return_value = (12,20)
+        q.hit.return_value = q.on_display.return_value = True
+        def press(*_):
+            q.attrs['other','Value'] = 1
+            return 0
+        q.ax.AXUIElementPerformAction.side_effect = press
+        with patch.dict('sys.modules',quick=q), patch.object(effects,'_VERIFY_TIMEOUT',0):
+            result=steps.execute(['click Options','switch to Notes'],lambda:False,lambda _:None)
+        self.assertIn('no change verified',result)
+        q.ax.AXUIElementPerformAction.assert_called_once_with('control','AXPress')
+        q.perform.assert_not_called()
 
     def test_cancellation(self):
-        import quick
-        with patch.object(quick,'ready',return_value=True),patch.object(steps._Mac,'do') as do:
+        with patch.dict('sys.modules', quick=self._desktop()),patch.object(steps._Mac,'do') as do:
             result=steps.execute(['click X','click Y'],lambda:do.called,lambda _:None)
             self.assertIn('Stopped',result)
             self.assertEqual(do.call_count,1)
@@ -193,18 +309,32 @@ class CommandTests(unittest.TestCase):
             with self.assertRaises(steps._Halt):
                 mac.do(1,'click','X')
 
-    def test_keyboard_activity(self):
-        with patch.object(steps,'keyboard_events',side_effect=[1,2]):
-            mac=steps._Mac(Mock(), lambda:False)
-            with self.assertRaisesRegex(steps._Halt,'Keyboard activity'):
+    def test_manual_input_or_missing_counters_stop_a_step(self):
+        for stamp in ((1,0,0),(0,1,0),(0,0,1),None):
+            q = self._desktop()
+            mac = steps._Mac(q, lambda:False)
+            q.input_stamp.return_value = stamp
+            with self.assertRaisesRegex(steps._Halt,'Input changed'):
                 mac.do(0,'click','Scratch')
+            q.find.assert_not_called()
+
+    def test_interruption_during_effect_check_prevents_next_dispatch(self):
+        q = self._desktop()
+        def switch(action, stop):
+            q.input_stamp.return_value = (0,1,0)
+            return 'Focused ChatGPT.'
+        q.perform.side_effect = switch
+        with patch.dict('sys.modules', quick=q):
+            result = steps.execute(['switch to ChatGPT','minimize window'],lambda:False,lambda _:None)
+        self.assertIn('Input changed',result)
+        q.WindowReference.assert_not_called()
 
     def test_type_preserves_other_text(self):
         # Isolate focus to avoid stealing keystrokes from a real application.
         q=Mock()
         app,window,field=object(),object(),object()
         attrs={(app,'FocusedUIElement'):field,(field,'Window'):window,
-               (field,'Role'):'AXTextField',(field,'SelectedTextRange'):object(),
+               (field,'Role'):'AXTextField',(field,'Enabled'):True,(field,'SelectedTextRange'):object(),
                (field,'Value'):'🙂 world'}
         q.attr=lambda item,key:attrs.get((item,key))
         q.ax.AXValueGetValue.return_value=(True,(3,5))
@@ -220,6 +350,62 @@ class CommandTests(unittest.TestCase):
             mac.do(1,'type','Hi Moot!')
             self.assertEqual(attrs[field,'Value'],'🙂 Hi Moot!')
 
+    def test_typing_must_read_back_and_keep_focus(self):
+        for change in ('drop','focus','secure'):
+            with self.subTest(change=change):
+                q = self._desktop()
+                q.attrs.update({(41,'FocusedUIElement'):'field',('field','Window'):'chat',
+                                ('field','Enabled'):True,('field','SelectedTextRange'):(0,0),
+                                ('field','Role'):'AXTextField',('field','Value'):''})
+                q.ax.AXValueGetValue.return_value = (True,(0,0))
+                def insert(field,key,target):
+                    if change == 'focus':
+                        q.attrs[field,'Value'] = target
+                        q.attrs[41,'FocusedUIElement'] = 'other'
+                    if change == 'secure':
+                        q.attrs[field,'Value'] = target
+                        q.attrs[field,'Subrole'] = 'AXSecureTextField'
+                    return 0
+                q.ax.AXUIElementSetAttributeValue.side_effect = insert
+                with patch.dict('sys.modules',quick=q):
+                    result = steps.execute(['type "Hi Moot!"','switch to Notes'],lambda:False,lambda _:None)
+                self.assertIn('No further actions.',result)
+                q.ax.AXUIElementSetAttributeValue.assert_called_once_with('field','AXSelectedText','Hi Moot!')
+                q.perform.assert_not_called()
+
+    def test_first_type_requires_the_reviewed_selection(self):
+        import effects
+        q = self._desktop()
+        q.attrs.update({(41,'FocusedUIElement'):'field', ('field','Role'):'AXTextField',
+                        ('field','Window'):'chat', ('field','SelectedTextRange'):(2,0),
+                        ('field','Value'):'Hi'})
+        q.ax.AXValueGetValue.side_effect = lambda value,*_:(True,value)
+        stamp = effects.field_stamp(q,41,'chat')
+        self.assertIsNotNone(stamp)
+        q.attrs['field','SelectedTextRange'] = (0,2)
+        with patch.dict('sys.modules',quick=q):
+            for saved in (None,stamp):
+                result=steps.execute(['type "Hello"','switch to Notes'],lambda:False,lambda _:None,
+                                     expected=(41,'chat'),expected_field=saved)
+                self.assertIn('No further actions.',result)
+        q.ax.AXUIElementSetAttributeValue.assert_not_called()
+        q.perform.assert_not_called()
+
+    def test_field_replaced_between_steps_prevents_typing(self):
+        q = self._desktop()
+        q.attrs[41,'FocusedUIElement'] = 'original'
+        for field in ('original','replacement'):
+            q.attrs.update({(field,'Role'):'AXTextField',(field,'Window'):'chat',
+                            (field,'SelectedTextRange'):(0,0),(field,'Value'):''})
+        q.ax.AXValueGetValue.return_value = (True,(0,0))
+        def progress(message):
+            if '2/2' in message:
+                q.attrs[41,'FocusedUIElement'] = 'replacement'
+        with patch.dict('sys.modules',quick=q):
+            result = steps.execute(['switch to ChatGPT','type "Hi!"'],lambda:False,progress)
+        self.assertIn('field or selection changed',result)
+        q.ax.AXUIElementSetAttributeValue.assert_not_called()
+
     def test_permissions(self):
         import quick
         with patch.object(quick,'ready',return_value=False):
@@ -227,10 +413,16 @@ class CommandTests(unittest.TestCase):
             self.assertIn('Accessibility',result)
 
     def test_no_sensitive_progress(self):
-        import quick
         progress=[]
-        with patch.object(quick,'ready',return_value=True),patch.object(steps._Mac,'do'):
-            steps.execute(['click Scratch','type "private value"'],lambda:False,progress.append)
+        q = self._desktop()
+        q.attrs.update({(41,'FocusedUIElement'):'field', ('field','Role'):'AXTextField',
+                        ('field','Window'):'chat', ('field','SelectedTextRange'):(0,0),
+                        ('field','Value'):''})
+        q.ax.AXValueGetValue.return_value = (True,(0,0))
+        q.ax.AXUIElementSetAttributeValue.return_value = 1
+        with patch.dict('sys.modules',quick=q):
+            steps.execute(['switch to ChatGPT','type "private value"'],lambda:False,progress.append)
+        self.assertEqual(len(progress),2)
         self.assertNotIn('private', ' '.join(progress))
 
 
@@ -243,7 +435,7 @@ class LiveFixture(unittest.TestCase):
         try:
             self.assertEqual(p.stdout.readline().strip(),'ready')
             time.sleep(.7)
-            with patch.object(q,'attr',focused_attribute(q,p.pid)), patch.object(q,'front',return_value=p.pid), patch.object(steps,'keyboard_events',return_value=0):
+            with patch.object(q,'attr',focused_attribute(q,p.pid)), patch.object(q,'front',return_value=p.pid), patch.object(q,'input_stamp',return_value=(0,)):
                 progress=[]
                 stop=lambda:False
                 app=q.ax.AXUIElementCreateApplication(p.pid)

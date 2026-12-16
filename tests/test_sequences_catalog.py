@@ -11,11 +11,22 @@ import sequences
 import steps
 
 
+# These intents remain valid bookmarks. Without a track/date indicator
+# their effects cannot be observed, so the worker must stop before AXPress.
+UNOBSERVABLE = {'next track','previous track','today','next','previous'}
+
+
 class _Window:
     Minimized = False
 
     def __init__(self):
         self.VerticalScrollBar = Obj(Value=.5)
+        self.Document = 'about:source'
+        self.zoom = Obj(Role='AXTextField',Title='Zoom',Value='80%')
+        self.page = Obj(Role='AXTextField',Title='Page',Value='3 of 10')
+        tabs = [Obj(Role='AXRadioButton',Title=str(i)) for i in range(3)]
+        self.group = Obj(Role='AXTabGroup', Tabs=tabs, Value=tabs[1])
+        self.Children = [self.group, Obj(Role='AXToolbar',Children=[self.zoom,self.page])]
 
 
 class _App:
@@ -25,6 +36,8 @@ class _App:
         self.name = name
         self.FocusedWindow = _Window()
         self.Windows = [self.FocusedWindow]
+        self.FocusedUIElement = Obj(Role='AXTextField',Window=self.FocusedWindow,
+                                    Value='cat cat cat',SelectedTextRange=(4,3))
 
     def localizedName(self):
         return self.name
@@ -69,8 +82,11 @@ class _Desktop:
     """Emulate just the native boundary, leaving plan, execute and _Mac intact."""
     objc = Obj(autorelease_pool=nullcontext)
     os = Obj(getpid=lambda: -1, getppid=lambda: -2)
-    q = Obj(kCGEventSourceStateHIDSystemState=0, kCGEventKeyDown=0,
-            CGEventSourceCounterForEventType=lambda *_: 0)
+    input_stamp = staticmethod(lambda: (0,0,0))
+    context = staticmethod(lambda win: ((0,0,100,100),win.Document,None))
+    point = staticmethod(lambda area:(25,25) if isinstance(area,_Window) else None)
+    on_display = staticmethod(lambda win,p:isinstance(win,_Window) and p == (25,25))
+    hit = staticmethod(lambda area,p: isinstance(area,_Window) and p == (25,25))
     ready = staticmethod(lambda prompt: True)
     norm = staticmethod(str.casefold)
     attr = staticmethod(lambda item, key: getattr(item, key, None))
@@ -79,10 +95,14 @@ class _Desktop:
         self.pid = 0
         self.apps = {}
         self.trace = []
+        self.copies = 0
+        self.pasteboard = Obj(changeCount=lambda:self.copies)
         self.kit = Obj(NSRunningApplication=Obj(
-            runningApplicationWithProcessIdentifier_=self.apps.get))
+            runningApplicationWithProcessIdentifier_=self.apps.get),
+            NSPasteboard=Obj(generalPasteboard=lambda:self.pasteboard))
         self.ax = Obj(AXUIElementCreateApplication=self.apps.get,
                       AXUIElementSetMessagingTimeout=lambda *_: None,
+                      AXValueGetValue=lambda value,*_:(True,value),kAXValueCFRangeType=1,
                       AXUIElementSetAttributeValue=self.write,
                       AXUIElementPerformAction=self.press)
 
@@ -114,9 +134,40 @@ class _Desktop:
     def press(self, item, operation):
         app = self.apps[self.pid]
         assert operation == 'AXPress' and item.Enabled
-        if item.action == 'new window':
+        action = item.action
+        win = app.FocusedWindow
+        field = app.FocusedUIElement
+        if action == 'new window':
             app.FocusedWindow = _Window()
             app.Windows = app.Windows + [app.FocusedWindow]
+        elif action in ('find','search'):
+            app.FocusedUIElement = Obj(Role='AXTextField',Subrole='AXSearchField',Window=win)
+        elif action in ('find previous','find next','select all'):
+            field.SelectedTextRange = {'find previous':(0,3),'find next':(8,3),
+                                       'select all':(0,len(field.Value))}[action]
+        elif action == 'copy':
+            self.copies += 1
+        elif action in ('zoom in','zoom out','actual size'):
+            win.zoom.Value = {'zoom in':'90%','zoom out':'70%','actual size':'100%'}[action]
+        elif action.endswith(' page'):
+            number = {'first page':1,'last page':10,'previous page':2,'next page':4}[action]
+            win.page.Value = f'{number} of 10'
+        elif action in ('back','forward'):
+            win.Document = 'about:' + action
+        elif action in ('new tab','next tab','previous tab'):
+            tabs = win.group.Tabs
+            if action == 'new tab':
+                tabs = tabs + [Obj(Role='AXRadioButton',Title='New')]
+                win.group.Tabs = tabs
+            win.group.Value = tabs[{'new tab':-1,'next tab':2,'previous tab':0}[action]]
+        elif action == 'reader view':
+            item.Title = 'Hide Reader'
+        elif action.endswith(' view') or action in ('table of contents','thumbnails'):
+            item.MenuItemMarkChar = '✓'
+        elif action.startswith('show '):
+            item.Title = 'hide ' + action[5:]
+        else:
+            item.Title = {'play':'pause','pause':'play','hide sidebar':'show sidebar'}[action]
         self.trace.append(('menu', app.name, item.action))
         return 0
 
@@ -142,6 +193,7 @@ class CatalogTest(unittest.TestCase):
 
     def test_all_plans_and_effects(self):
         effects = set()
+        blocked = set()
         for number in range(1, sequences.COUNT + 1):
             command = sequences.sequence(number)
             self.assertTrue(steps.looks_like_plan(command), command)
@@ -151,9 +203,16 @@ class CatalogTest(unittest.TestCase):
             progress = []
             with patch.dict(sys.modules, quick=mac):
                 result = steps.execute(plan, lambda: False, progress.append)
+            first = next((i for i,step in enumerate(plan)
+                          if step.startswith('menu ') and step[5:] in UNOBSERVABLE), None)
+            if first is not None:
+                self.assertIn('Cannot verify '+plan[first][5:]+' here.',result,(number, command, result))
+                self.assertEqual(len(progress),first+1)
+                self.assertEqual(len(mac.trace),first)
+                blocked.add(tuple(plan))
+                continue
             self.assertEqual(len(progress), len(plan), (number, command, result))
             self.assertEqual(len(mac.trace), len(plan), (number, command, result))
-            status = 'Sent' if ' then menu ' in command else 'Verified'
-            self.assertEqual(result, f'{status} all {len(plan)} steps.', (number, command, result))
+            self.assertEqual(result, f'Verified all {len(plan)} steps.', (number, command, result))
             effects.add(tuple(mac.trace))
-        self.assertEqual(len(effects), sequences.COUNT)
+        self.assertEqual(len(effects) + len(blocked), sequences.COUNT)

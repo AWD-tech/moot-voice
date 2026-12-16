@@ -45,11 +45,13 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         sight = Sight()
         child = MagicMock(returncode=None)
         child.wait = AsyncMock()
+        child.stdout.readline = AsyncMock(return_value=b'ready\n')
         with patch.object(asyncio, "create_subprocess_exec", new=AsyncMock(return_value=child)) as start:
             await sight.warm()
             await sight.warm()
             start.assert_awaited_once()
             child.stdin.write.assert_not_called()
+            child.stdout.readline.assert_awaited_once()
             await sight.command("Stop watching")
             self.assertIsNone(sight.process)
             child.terminate.assert_called_once()
@@ -138,27 +140,22 @@ class PDFReader(unittest.TestCase):
         self.enterContext(patch.object(sr, 'attr', side_effect=lambda key,attr:self.values.get((key,attr))))
         self.enterContext(patch.object(sr, 'visible', return_value=(1,(10,20,600,500))))
         self.ocr = self.enterContext(patch.object(sr.Reader, 'ocr', return_value=[]))
-        self.page = self.enterContext(patch.object(sr, 'preview_page', return_value='Workshop begins on Monday.'))
+        self.focus = self.enterContext(patch.object(sr, 'watch_focus', return_value=('field',None)))
 
     def test_title_from_ax_document_only(self):
         self.assertEqual(self.reader.handle('pdf_title')['answer'], 'Field Notes.pdf is open.')
         self.ocr.assert_not_called()
-        self.page.assert_not_called()
         self.assertEqual(sr.pdf_reference('', 'Budget.pdf — Page 1 of 2'), ('Budget.pdf',None))
         self.assertEqual(sr.pdf_reference('https://example.org/Report.pdf?token=1234',''), ('Report.pdf',None))
 
     def test_visible_text_and_fallback(self):
         self.ocr.return_value = [('Visible PDF text',(40,120,136,18))]
-        self.assertIn('Workshop begins', self.reader.handle('pdf_read')['answer'])
-        self.ocr.assert_not_called()
-        self.page.return_value = ''
         self.assertIn('Visible PDF text', self.reader.handle('pdf_read')['answer'])
 
     def test_stale_tab_rejected(self):
         def switch_tab():
             self.values['win','Document']='file:///tmp/Other.pdf'
             return [('Stale document',(40,120,136,18))]
-        self.page.return_value = ''
         self.ocr.side_effect=switch_tab
         self.assertIn('changed', self.reader.handle('pdf_read')['answer'])
 
@@ -178,27 +175,95 @@ class PDFReader(unittest.TestCase):
         self.values['second','Minimized'] = True
         self.assertIn('Field Notes', self.reader.handle('pdf_title')['answer'])
         self.ocr.assert_not_called()
-        self.page.assert_not_called()
 
 
-class PDFKitTests(unittest.TestCase):
-    def test_disposable_document(self):
-        import CoreText
-        import tempfile
-        from pathlib import Path
-        q, kit = sr.q, sr.kit
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder)/"Test Pages.pdf"
-            url = kit.NSURL.fileURLWithPath_(str(path))
-            ctx = q.CGPDFContextCreateWithURL(url,None,None)
-            for text in ("First page","A watermelon has seeds"):
-                q.CGPDFContextBeginPage(ctx,None)
-                attrs = {kit.NSFontAttributeName:kit.NSFont.systemFontOfSize_(14)}
-                string = kit.NSAttributedString.alloc().initWithString_attributes_(text,attrs)
-                line = CoreText.CTLineCreateWithAttributedString(string)
-                q.CGContextSetTextPosition(ctx,30,70)
-                CoreText.CTLineDraw(line,ctx)
-                q.CGPDFContextEndPage(ctx)
-            q.CGPDFContextClose(ctx)
-            self.assertEqual(sr.preview_page(path,path.name),'')
-            self.assertEqual(sr.preview_page(path,"Test Pages.pdf — Page 2 of 2"),'A watermelon has seeds')
+    def test_filesystem_paths_are_never_opened(self):
+        self.assertEqual(sr.pdf_reference('file:///tmp/File.pdf',''),('File.pdf',None))
+        with patch.object(sr.q,'PDFDocument') as document:
+            self.assertIn('couldn’t read', self.reader.handle('pdf_read')['answer'])
+            document.alloc.assert_not_called()
+
+    def test_focus_unavailable_or_changed(self):
+        self.focus.return_value=(None,sr.WATCH_FOCUS)
+        self.assertEqual(self.reader.handle('pdf_read')['answer'],sr.WATCH_FOCUS)
+        self.ocr.assert_not_called()
+        self.focus.side_effect=[('field',None),('other',None)]
+        self.assertEqual(self.reader.handle('pdf_read')['answer'],sr.DOCUMENT_CHANGED)
+        self.ocr.assert_not_called()
+
+
+class WatchEvents(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.child=MagicMock(returncode=None)
+        self.child.stdout=asyncio.StreamReader()
+        self.child.wait=AsyncMock()
+        self.child.stdin.drain=AsyncMock()
+        self.stop=asyncio.Event()
+        self.sight=Sight(on_watch_stop=self.stop.set)
+        self.sight.process=self.child
+        self.addAsyncCleanup(self.sight.close)
+
+    def feed(self,packet):
+        self.child.stdout.feed_data((json.dumps(packet)+'\n').encode())
+
+    async def watch(self):
+        self.feed(dict(requestID=1,watching=True,answer='Watching'))
+        self.assertTrue((await self.sight.request('watch'))['watching'])
+
+    async def test_idle_stop_without_a_new_question(self):
+        await self.watch()
+        self.feed(dict(event='watchStopped'))
+        await asyncio.wait_for(self.stop.wait(),.5)
+        self.assertFalse(self.sight.live)
+        self.child.stdin.write.assert_called_once()
+
+    async def test_stop_before_reply_and_serial_requests(self):
+        await self.watch()
+        def send(line):
+            request=json.loads(line)
+            self.feed(dict(event='watchStopped'))
+            self.feed(dict(requestID=request['requestID'],watching=False,answer=request['op']))
+        self.child.stdin.write.side_effect=send
+        results=await asyncio.gather(self.sight.request('read'),self.sight.request('summary'))
+        self.assertEqual(results,[dict(answer='read',watching=False),dict(answer='summary',watching=False)])
+        self.assertTrue(self.stop.is_set())
+
+    async def test_old_response_closes_helper(self):
+        await self.watch()
+        self.feed(dict(requestID=1,watching=True,answer='stale'))
+        result=await self.sight.request('summary')
+        self.assertFalse(result['watching'])
+        self.assertNotIn('stale',result['answer'])
+        self.assertTrue(self.stop.is_set())
+        self.child.terminate.assert_called_once()
+
+    async def test_secure_or_revoked_permission_notifies_once_and_forgets(self):
+        for reason in (sr.SECURE,sr.WATCH_ACCESS):
+            reader=sr.Reader()
+            reader.live=True
+            reader.window=(1,(0,0,500,500))
+            reader.items=[('Private',(20,30,50,20))]
+            reader.validate=MagicMock(return_value=reason)
+            with patch('builtins.print') as notify:
+                sr.poll_watch(reader,sr.time.monotonic())
+                sr.poll_watch(reader,0)
+                notify.assert_called_once_with('{"event":"watchStopped"}',flush=True)
+            self.assertFalse(reader.items)
+            self.assertFalse(reader.live)
+
+
+class VisibleText(unittest.TestCase):
+    def test_hidden_ancestor_strips_whole_subtree(self):
+        nodes={'w':dict(Role='AXWindow',Children=['hidden','shown']),
+               'hidden':dict(Role='AXGroup',Hidden=True,Children=['private']),
+               'private':dict(Role='AXStaticText',Value='Private'),
+               'shown':dict(Role='AXStaticText',Value='Visible')}
+        with patch.object(sr,'attr',side_effect=lambda o,k:nodes[o].get(k)), \
+                patch.object(sr,'frame',return_value=(10,15,20,32)):
+            items=list(sr.accessible('w',float('inf')))
+            self.assertEqual([item[0] for item in items],['Visible'])
+
+    def test_focus_timeout_blocks_normal_review(self):
+        with patch.object(sr.ax,'AXUIElementCopyAttributeValue',return_value=(sr.ax.kAXErrorCannotComplete,None)):
+            with self.assertRaisesRegex(RuntimeError,'keyboard focus'):
+                sr.quick.review_focus('app','window',consequential=False)

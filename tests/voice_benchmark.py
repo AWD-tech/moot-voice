@@ -139,6 +139,11 @@ def keyboard(seed):
     return samples.astype('float32')
 
 
+def latency(values):
+    return dict(n=len(values), p50_ms=round(float(np.percentile(values,50)),1) if values else None,
+                p95_ms=round(float(np.percentile(values,95)),1) if values else None)
+
+
 async def recognize(engine, listener, samples, probe_preview=False):
     """Feed 40 ms packets and capture submitted commands, never execute them."""
     assistant = engine.Assistant()
@@ -210,6 +215,7 @@ async def run(args):
     summary = dict(sentences=len(rows), words=count, edits=errors, wer=errors/count if count else None,
                    exact=exact, exact_rate=exact/len(rows) if rows else None,
                    median_processing_ms=float(np.median([r['processing_ms'] for r in rows])) if rows else None,
+                   batch_processing=latency([r['processing_ms'] for r in rows]),
                    keyboard_false_previews=sum(bool(item['visible']) for item in typing),
                    keyboard_false_triggers=sum(bool(item['submitted']) for item in typing),
                    keyboard_trials=len(typing))

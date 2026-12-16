@@ -28,6 +28,8 @@ open .build/Moot-sequences.html
 ## Limits
 
 - Use an app with an open window. Open and switch commands may launch installed apps.
-- Menu matching requires a unique enabled English label. Moot reports a sent menu command when macOS accepts the press. Its effect depends on the app.
+- Menu matching requires a unique enabled English label. Moot checks the expected effect, such as a new focused window or a changed zoom value. It skips a menu command if it cannot identify a way to verify it. Track changes and date navigation currently stop here.
 - Copy replaces the clipboard. Hide affects all windows in the app. Minimizing affects one window. Full-screen windows can refuse minimize.
-- If the reviewed target changes, a control is missing or a step cannot be verified, Moot can stop early.
+- If the target changes, the user takes over or a step cannot be verified, Moot stops. Check the current step before retrying. Earlier changes remain in effect.
+- For typing, Moot checks the field, selection and original value, inserts once and reads the resulting value. Password fields and controls without readable selections are unsupported.
+- The catalog is tested with simulated windows. A verified interface change only establishes the observed effect. A clipboard revision, for example, cannot prove the clipboard has the intended text.

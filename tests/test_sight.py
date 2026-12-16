@@ -6,7 +6,7 @@ class SightTest(unittest.IsolatedAsyncioTestCase):
         self.screen=Sight()
         self.addAsyncCleanup(self.screen.close)
         self.screen.process=await asyncio.create_subprocess_exec(sys.executable,'-c',
-            "import quick,os,runpy; quick.front=lambda:int(os.environ['SIGHT_PID']); runpy.run_module('screen_reader',run_name='__main__')",
+            "import quick,os,runpy; front=quick.front; pid=int(os.environ['SIGHT_PID']); quick.front=lambda:pid if front()==pid else -1; runpy.run_module('screen_reader',run_name='__main__')",
             stdin=-1,stdout=-1)
     async def test_screen_labels(self):
         event=await self.screen.command("Circle the Cobalt Check button")

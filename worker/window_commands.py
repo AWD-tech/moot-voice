@@ -13,6 +13,9 @@ _CHATGPT = r'chat[ .-]*g[ .-]*p[ .-]*t'
 
 def request_text(text):
     """Strip spoken politeness without altering text to type or send to chat."""
+    # A standalone time reference is a request for a fresh observation.
+    if re.fullmatch(r'(?:what about (?:right )?|and )?now[ .?!]*',text.strip(),re.I):
+        return 'what about now'
     value = _PREFIX.sub('', text.strip())
     if re.match(r'^(?:type |(?:save|write|create) (?:a |my )?(?:text )?draft )',value,re.I):
         return value
@@ -30,6 +33,19 @@ def app_name(target):
     if re.fullmatch(r'(?:open)?' + _CHATGPT, target, re.I):
         return 'ChatGPT'
     return target
+
+
+def app_question(text):
+    """Route named app status questions locally and never launch an app."""
+    match = re.fullmatch(
+        r'(?:is |do i have |(?:tell me |check )(?:if |whether ))'
+        r"([\w][\w .&+’'#()\-]{0,79}?) (?:is )?(?:currently )?(installed|running|open)"
+        r'(?: on (?:my|this) (?:mac|macbook|computer))?', text, re.I)
+    if not match:
+        return
+    name=app_name(match[1])
+    if name and name.casefold() not in ('it','this','that','what','window','app'):
+        return name,match[2].casefold()
 
 
 def window_command(text):
@@ -54,5 +70,5 @@ def window_command(text):
     if verb == 'show' and target.lower().startswith('me '):
         return
     name = app_name(target)
-    if name and re.fullmatch(r'[\w][\w .&+\-]{0,79}', name):
+    if name and re.fullmatch(r"[\w][\w .&+’'#()\-]{0,79}", name):
         return verb, name

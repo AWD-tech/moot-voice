@@ -2,26 +2,134 @@ import AppKit
 
 // Mark coordinates are in Quartz points (top-left origin), just like AX and OCR.
 // Each canvas is flipped, so Retina displays need translation only, never scaling.
-private final class Mark {
+final class Mark {
     let path = NSBezierPath()
     var note: NSAttributedString?
+    var diagram: InkDiagram?
+    var anchor: String?
     var filled = false
+    var badge: String?
+    var ink: String?
+    var strokeColor: NSColor {
+        switch ink {
+        case "dark": return NSColor(srgbRed:0.075,green:0.12,blue:0.54,alpha:1)
+        case "light": return NSColor(srgbRed:1,green:0.87,blue:0.30,alpha:1)
+        default: return NSColor(white:0.97,alpha:1)
+        }
+    }
     var bounds: NSRect { path.bounds.insetBy(dx: -5, dy: -5) }
 
+    // Draw the loop at the nib, slowing on tight corners. Keep point samples
+    // so moving a completed annotation never starts the drawing over.
+    private var loop = [NSPoint]()
+    var animating = false
+    private var lengths = [CGFloat]()
+    private var startTime: TimeInterval = 0
+    private var duration: TimeInterval = 0
+    private var offset = NSSize.zero
+    private var movingSince: TimeInterval = 0
+    private var target = NSRect.zero
+    private var kind = ""
+    private var translated = NSSize.zero
+
+    private func circle(_ rect:NSRect) {
+        target = rect
+        startTime = ProcessInfo.processInfo.systemUptime
+        let a = rect.width / 2, b = rect.height / 2
+        var distance: CGFloat = 0
+        for i in 0...180 {
+            let t = CGFloat(i)/180
+            let angle = 0.64*CGFloat.pi - 2.09*CGFloat.pi*t
+            let radius = 1 + 0.016*sin(3*angle+0.42) + 0.009*sin(5*angle)
+            let x = a*radius*cos(angle)
+            let y = b*radius*sin(angle) - 0.022*x + 2.6*(t-0.5)
+            let p = NSPoint(x:rect.midX+x, y:rect.midY+y)
+            if let last = loop.last { distance += hypot(p.x-last.x,p.y-last.y) }
+            loop.append(p)
+            lengths.append(distance)
+        }
+        duration = min(0.58, max(0.36, Double(distance)/1150))
+    }
+
+    func follow(_ previous:Mark) {
+        guard kind == previous.kind else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        startTime = previous.startTime
+        duration = previous.duration
+        let from = previous.shift(now)
+        let dx = previous.target.midX + from.width - target.midX
+        let dy = previous.target.midY + from.height - target.midY
+        // Don't sweep across unrelated apps on large jumps.
+        if hypot(dx,dy) < 280 {
+            offset = NSSize(width:dx,height:dy)
+            movingSince = now
+        }
+    }
+
+    private func shift(_ now:TimeInterval) -> NSSize {
+        let f = pow(max(0,1-(now-movingSince)/0.15),3)
+        return NSSize(width:offset.width*f, height:offset.height*f)
+    }
+
+    @discardableResult func advance(_ now:TimeInterval, reduceMotion:Bool) -> Bool {
+        guard let length = lengths.last else {
+            guard movingSince > 0 else { return false }
+            let delta = reduceMotion ? NSSize.zero : shift(now)
+            var change = AffineTransform()
+            change.translate(x:delta.width-translated.width, y:delta.height-translated.height)
+            path.transform(using:change)
+            translated = delta
+            animating = delta != .zero
+            return animating
+        }
+        let p = reduceMotion ? 1 : min(1, max(0, (now-startTime)/duration))
+        let end = length * (p - 0.102*sin(2*Double.pi*p))
+        let delta = reduceMotion ? NSSize.zero : shift(now)
+        path.removeAllPoints()
+        for i in loop.indices {
+            var point = loop[i]
+            if lengths[i] > end && i > 0 {
+                let fraction = (end-lengths[i-1])/(lengths[i]-lengths[i-1])
+                point.x = loop[i-1].x + (point.x-loop[i-1].x)*fraction
+                point.y = loop[i-1].y + (point.y-loop[i-1].y)*fraction
+            }
+            point.x += delta.width
+            point.y += delta.height
+            if i==0 { path.move(to:point) } else { path.line(to:point) }
+            if lengths[i] >= end && i > 0 { break }
+        }
+        animating = p < 1 || delta != .zero
+        return animating
+    }
+
     func paint() {
+        if let diagram { diagram.paint(); return }
+        if let badge {
+            NSColor.black.setFill();path.fill()
+            NSColor.white.setStroke();path.lineWidth=1.8;path.stroke()
+            let label=NSAttributedString(string:badge,attributes:[
+                .foregroundColor:NSColor.white,.font:NSFont.monospacedDigitSystemFont(ofSize:13,weight:.bold)])
+            let center=path.bounds
+            label.draw(at:NSPoint(x:center.midX-label.size().width/2,y:center.midY-label.size().height/2))
+            return
+        }
         path.lineJoinStyle = .round
         path.lineCapStyle = .round
-        NSColor.black.withAlphaComponent(0.88).set()
-        path.lineWidth = filled ? 3 : 7
+        let width: CGFloat = kind == "circle" ? min(3.4,max(2.4,target.width/23)) : 3.5
+        let halo: NSColor = ink == "dark" ? .white : .black
+        halo.withAlphaComponent(0.89).set()
+        path.lineWidth = filled ? 3 : width + (kind == "circle" ? 2.5 : 3.5)
         path.stroke()
-        NSColor(white: 0.97, alpha: 1).set()
+        strokeColor.set()
         if filled { path.fill() }
-        else { path.lineWidth = 3.5; path.stroke() }
+        else { path.lineWidth = width; path.stroke() }
         if let note { note.draw(in: path.bounds.insetBy(dx: 13, dy: 9)) }
     }
 
     static func make(kind: String, at p: NSPoint, size: NSSize, text: String, in area: NSRect) -> Mark {
         let mark = Mark()
+        mark.kind = kind
+        mark.target = NSRect(origin:p,size:.zero)
         let path = mark.path
         // Reflect callouts toward available space near display edges.
         let dx: CGFloat = p.x > area.midX ? -1 : 1
@@ -30,6 +138,18 @@ private final class Mark {
             NSPoint(x: p.x + dx * x, y: p.y + dy * y)
         }
         switch kind {
+        case "number":
+            let left=p.x-size.width/2-15, right=p.x+size.width/2+15
+            let center=left>=area.minX+13 ? left : (right<=area.maxX-13 ? right : p.x)
+            let y=(center==p.x ? p.y-size.height/2-14 : p.y)
+            let origin=NSPoint(x:max(area.minX+2,min(center-11,area.maxX-24)),
+                               y:max(area.minY+2,min(y-11,area.maxY-24)))
+            path.appendOval(in:NSRect(origin:origin,size:NSSize(width:22,height:22)))
+            mark.badge=text
+        case "diagram", "label":
+            let diagram = InkDiagram(kind:kind,text:text,at:p,in:area)
+            mark.diagram=diagram
+            path.append(NSBezierPath(rect:diagram.bounds))
         case "note":
             let string = NSAttributedString(string: String(text.prefix(300)), attributes: [
                 .font: NSFont.systemFont(ofSize: 15, weight: .medium), .foregroundColor: NSColor.black
@@ -44,11 +164,16 @@ private final class Mark {
             mark.filled = true
             mark.note = string
         case "circle":
-            let w = min(area.width-12, max(40, size.width+24))
-            let h = min(area.height-12, max(40, size.height+24))
-            let rect = NSRect(x: max(area.minX+6,min(area.maxX-w-6,p.x-w/2)),
-                              y: max(area.minY+6,min(area.maxY-h-6,p.y-h/2)), width: w, height: h)
-            path.appendOval(in: rect)
+            // Enclose all four corners with one radius. Long, unmeasurable
+            // rows get a local ring instead of obscuring most of the display.
+            let diagonal = hypot(max(0,size.width),max(0,size.height))
+            let padding = min(14,max(8,diagonal*0.15))
+            let limit = min(152, min(area.width,area.height)-14)
+            let d = min(limit,max(26,diagonal+padding))
+            guard d > 0 else { return mark }
+            let rect = NSRect(x: max(area.minX+6,min(area.maxX-d-6,p.x-d/2)),
+                              y: max(area.minY+6,min(area.maxY-d-6,p.y-d/2)), width:d, height:d)
+            mark.circle(rect)
         case "arrow":
             path.move(to: q(77,48))
             path.curve(to: q(4,4), controlPoint1: q(57,54), controlPoint2: q(26,37))
@@ -117,8 +242,10 @@ private final class InkCanvas: NSView {
 }
 
 final class MootOverlay: NSObject {
+    var onDismiss: ((String) -> Void)?
     private var canvases = [InkPanel]()
     private var order = [Mark]()
+    private var timer: Timer?
     private var controls: NSPanel?
     private var keyMonitor: Any?
     private var hoverMonitor: Any?
@@ -137,12 +264,29 @@ final class MootOverlay: NSObject {
 
     func handle(_ event: [String:Any]) {
         guard let kind = event["kind"] as? String else { return }
+        let anchor = event["anchor"] as? String
+        let previous = anchor.flatMap { id in order.first { $0.anchor == id } }
+        if event["update"] as? Bool == true && previous == nil { return }
         switch kind {
+        case "numbers":
+            for item in order where item.badge != nil { remove(item,notify:false) }
+            if !isDrawing { finish() }
+            if let marks=event["marks"] as? [[String:Any]] {
+                for var row in marks.prefix(9) {
+                    row["kind"]="number"
+                    handle(row)
+                }
+            }
+        case "untrack":
+            if let previous {
+                remove(previous, notify: false)
+                if !isDrawing { finish() }
+            }
         case "clear": clear()
         case "undo": undo()
         case "draw": start()
         case "finish": finish()
-        case "point", "arrow", "circle", "note":
+        case "point", "arrow", "circle", "note", "diagram", "label", "number":
             guard let top = NSScreen.screens.first?.frame.maxY else { return }
             func number(_ key: String) -> CGFloat? {
                 guard let n = event[key] as? NSNumber, n.doubleValue.isFinite else { return nil }
@@ -156,12 +300,21 @@ final class MootOverlay: NSObject {
             } else { return }
             guard let display = NSScreen.screens.first(where: { NSMouseInRect(location, $0.frame, false) }) else { return }
             let text = (event["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if kind == "note" && text.isEmpty { return }
+            if ["note","diagram","label"].contains(kind) && text.isEmpty { return }
             let layer = canvas(on: display)
             let point = NSPoint(x: location.x-display.frame.minX, y: display.frame.maxY-location.y)
-            let size = NSSize(width: number("width") ?? 84, height: number("height") ?? 50)
+            let size = NSSize(width: number("width") ?? 24, height: number("height") ?? 24)
             let mark = Mark.make(kind: kind, at: point, size: size, text: text, in: layer.bounds)
+            if kind == "circle" { mark.ink = event["ink"] as? String }
+            if let previous {
+                if event["update"] as? Bool == true && layer.marks.contains(where:{ $0 === previous }) {
+                    mark.follow(previous)
+                }
+                remove(previous, notify: false)
+            }
+            mark.anchor = anchor
             add(mark, to: layer)
+            if previous != nil && !isDrawing { finish() }
         default: break
         }
     }
@@ -182,6 +335,7 @@ final class MootOverlay: NSObject {
         panel.collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
         panel.setFrame(screen.frame, display: false)
         let layer = InkCanvas(frame: NSRect(origin: .zero, size: screen.frame.size))
+        layer.setAccessibilityElement(false)
         layer.owner = self
         panel.contentView = layer
         canvases.append(panel)
@@ -189,14 +343,36 @@ final class MootOverlay: NSObject {
         return layer
     }
 
+    private func animate() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        var running = false
+        for case let layer as InkCanvas in canvases.compactMap(\.contentView) {
+            for mark in layer.marks where mark.animating {
+                let dirty = mark.bounds
+                if mark.advance(now,reduceMotion:reduce) { running = true }
+                layer.setNeedsDisplay(dirty.union(mark.bounds))
+            }
+        }
+        if !running { timer?.invalidate();timer=nil }
+    }
+
     fileprivate func add(_ mark: Mark, to layer: InkCanvas) {
         if order.count >= 120 { remove(order[0]) }
         order.append(mark)
         layer.marks.append(mark)
+        if mark.advance(ProcessInfo.processInfo.systemUptime,
+                        reduceMotion:NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), timer == nil {
+            let clock = Timer(timeInterval:1/60,repeats:true) { [weak self] _ in self?.animate() }
+            timer = clock
+            RunLoop.main.add(clock, forMode:.common)
+        }
         layer.setNeedsDisplay(mark.bounds)
         if !isDrawing { watchHover() }
     }
-    private func remove(_ mark: Mark) {
+    private func remove(_ mark: Mark, notify: Bool = true) {
+        if notify && mark.badge != nil { onDismiss?("numbers") }
+        if notify, let anchor = mark.anchor { onDismiss?(anchor) }
         if mark === hovered { hideClose() }
         order.removeAll { $0 === mark }
         for case let layer as InkCanvas in canvases.compactMap(\.contentView) {
@@ -336,11 +512,16 @@ final class MootOverlay: NSObject {
         if order.isEmpty { stopHover() } else { watchHover() }
     }
     @objc private func clear() {
+        if order.contains(where:{$0.badge != nil}) { onDismiss?("numbers") }
+        for mark in order {
+            if let anchor = mark.anchor { onDismiss?(anchor) }
+        }
         order.removeAll()
         for case let layer as InkCanvas in canvases.compactMap(\.contentView) { layer.marks.removeAll() }
         finish()
     }
     deinit {
+        timer?.invalidate()
         stopHover()
         if let monitor = keyMonitor { NSEvent.removeMonitor(monitor) }
         controls?.orderOut(nil)

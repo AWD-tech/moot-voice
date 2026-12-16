@@ -1,0 +1,688 @@
+{
+  "scope": "Development runs on a single Apple silicon Mac, macOS 26.4. Includes retries and earlier builds.",
+  "settings": [
+    {
+      "category": "General",
+      "ax": false,
+      "reader": false,
+      "mark": false,
+      "task": false,
+      "error": "unconfirmed page"
+    },
+    {
+      "category": "Appearance",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Icon & widget style"
+    },
+    {
+      "category": "Accessibility",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "VoiceOver"
+    },
+    {
+      "category": "VoiceOver",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Open VoiceOver Utility"
+    },
+    {
+      "category": "Zoom",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Zoom style"
+    },
+    {
+      "category": "Hover Text",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Hover Typing"
+    },
+    {
+      "category": "Display",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Increase contrast"
+    },
+    {
+      "category": "Motion",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Reduce motion"
+    },
+    {
+      "category": "Read & Speak",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Speak selection"
+    },
+    {
+      "category": "Audio Descriptions",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Play audio descriptions when available"
+    },
+    {
+      "category": "Audio",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Play stereo audio as mono"
+    },
+    {
+      "category": "Captions",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Prefer closed captions and SDH"
+    },
+    {
+      "category": "Live Captions",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Font size"
+    },
+    {
+      "category": "Voice Control",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Language"
+    },
+    {
+      "category": "Keyboard",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Full Keyboard Access"
+    },
+    {
+      "category": "Pointer Control",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Double-click speed"
+    },
+    {
+      "category": "Switch Control",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Panel Editor"
+    },
+    {
+      "category": "Live Speech",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Voice"
+    },
+    {
+      "category": "Siri",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Type to Siri"
+    },
+    {
+      "category": "Shortcut",
+      "ax": true,
+      "reader": true,
+      "mark": false,
+      "task": false
+    },
+    {
+      "category": "Menu Bar",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Automatically hide and show the menu bar"
+    },
+    {
+      "category": "Desktop & Dock",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Automatically hide and show the Dock"
+    },
+    {
+      "category": "Lock Screen",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Turn display off on battery when inactive"
+    },
+    {
+      "category": "Trackpad",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Point & Click"
+    },
+    {
+      "category": "Language & Region",
+      "ax": true,
+      "reader": true,
+      "mark": true,
+      "task": true,
+      "setting": "Region"
+    }
+  ],
+  "navigation": [
+    {
+      "domain": "www.python.org",
+      "review": true,
+      "stale": false,
+      "verified": true,
+      "destination": true,
+      "resumed": true
+    },
+    {
+      "domain": "www.sqlite.org",
+      "review": true,
+      "stale": false,
+      "verified": true,
+      "destination": true,
+      "resumed": true
+    },
+    {
+      "domain": "www.lua.org",
+      "review": true,
+      "stale": false,
+      "verified": true,
+      "destination": true,
+      "resumed": true
+    },
+    {
+      "domain": "www.ruby-lang.org",
+      "review": true,
+      "stale": false,
+      "verified": true,
+      "destination": true,
+      "resumed": true
+    },
+    {
+      "domain": "www.r-project.org",
+      "review": true,
+      "stale": false,
+      "verified": true,
+      "destination": true,
+      "resumed": true
+    },
+    {
+      "domain": "www.julialang.org",
+      "review": true,
+      "stale": false,
+      "verified": true,
+      "destination": true,
+      "resumed": true
+    },
+    {
+      "domain": "www.haskell.org",
+      "review": true,
+      "stale": false,
+      "verified": true,
+      "destination": true,
+      "resumed": true
+    },
+    {
+      "domain": "example.org",
+      "review": false,
+      "verified": false,
+      "destination": false
+    },
+    {
+      "domain": "www.iana.org",
+      "review": true,
+      "stale": false,
+      "verified": true,
+      "destination": true
+    },
+    {
+      "domain": "www.rust-lang.org",
+      "review": true,
+      "stale": false,
+      "verified": true,
+      "destination": true
+    },
+    {
+      "domain": "go.dev",
+      "review": true,
+      "stale": true,
+      "verified": false,
+      "destination": false
+    },
+    {
+      "domain": "www.postgresql.org",
+      "review": true,
+      "stale": false,
+      "verified": true,
+      "destination": true
+    },
+    {
+      "domain": "www.w3.org",
+      "review": false,
+      "verified": false,
+      "destination": false
+    },
+    {
+      "domain": "www.gnu.org",
+      "review": false,
+      "verified": false,
+      "destination": false
+    },
+    {
+      "domain": "www.kernel.org",
+      "review": true,
+      "stale": false,
+      "verified": true,
+      "destination": true
+    },
+    {
+      "domain": "www.debian.org",
+      "review": false,
+      "verified": false,
+      "destination": false
+    },
+    {
+      "domain": "www.freebsd.org",
+      "review": false,
+      "verified": false,
+      "destination": false
+    },
+    {
+      "domain": "git-scm.com",
+      "review": true,
+      "stale": true,
+      "verified": false,
+      "destination": false
+    },
+    {
+      "domain": "www.perl.org",
+      "review": true,
+      "stale": false,
+      "verified": true,
+      "destination": true
+    },
+    {
+      "domain": "www.apache.org",
+      "review": false,
+      "verified": false,
+      "destination": false
+    }
+  ],
+  "applications": {
+    "calculator": {
+      "status": "verified",
+      "task": "minimize_and_restore_window",
+      "checks": [
+        "minimize",
+        "restore"
+      ],
+      "unavailable_task": "calculate_four_plus_two",
+      "reason": "need_idle_display"
+    },
+    "dictionary": {
+      "status": "verified",
+      "task": "enter_search_query",
+      "checks": [
+        "exact_query"
+      ]
+    },
+    "font-book": {
+      "status": "interrupted",
+      "checks": []
+    },
+    "activity-monitor": {
+      "status": "verified",
+      "task": "minimize_and_restore_window",
+      "checks": [
+        "minimize",
+        "restore"
+      ],
+      "unavailable_task": "enter_search_query",
+      "reason": "no_search_control"
+    },
+    "tips": {
+      "status": "verified",
+      "task": "minimize_and_restore_window",
+      "checks": [
+        "minimize",
+        "restore"
+      ],
+      "unavailable_task": "enter_search_query",
+      "reason": "no_search_control"
+    },
+    "textedit": {
+      "status": "verified",
+      "task": "select_document_then_last_character",
+      "checks": [
+        "command_a",
+        "right",
+        "shift_left"
+      ]
+    },
+    "script-editor": {
+      "status": "verified",
+      "task": "select_document_then_last_character",
+      "checks": [
+        "command_a",
+        "right",
+        "shift_left"
+      ]
+    },
+    "clock": {
+      "status": "verified",
+      "task": "switch_clock_view_then_restore",
+      "checks": [
+        "view_changed",
+        "view_restored"
+      ]
+    },
+    "system-information": {
+      "status": "verified",
+      "task": "scroll_hardware_report",
+      "checks": [
+        "scroll_advanced"
+      ]
+    },
+    "chess": {
+      "status": "verified",
+      "task": "minimize_and_restore_game_window",
+      "checks": [
+        "minimize",
+        "restore"
+      ]
+    },
+    "grapher": {
+      "status": "unverified_minimize",
+      "task": "minimize_and_restore_window",
+      "checks": [],
+      "unavailable_task": "switch_view_then_restore",
+      "reason": "views_unavailable"
+    },
+    "filemerge": {
+      "status": "protected_or_edited",
+      "checks": []
+    },
+    "icon-composer": {
+      "status": "unverified_minimize",
+      "task": "minimize_and_restore_window",
+      "checks": [],
+      "unavailable_task": "toggle_sidebar_and_restore",
+      "reason": "no_sidebar"
+    },
+    "automator": {
+      "status": "unverified_minimize",
+      "task": "minimize_and_restore_window",
+      "checks": [],
+      "unavailable_task": "toggle_sidebar_and_restore",
+      "reason": "no_sidebar"
+    },
+    "blender": {
+      "status": "verified",
+      "task": "minimize_and_restore_window",
+      "checks": [
+        "minimize",
+        "restore"
+      ]
+    },
+    "audio-midi-setup": {
+      "status": "already_open",
+      "checks": []
+    },
+    "logic": {
+      "status": "timeout",
+      "checks": []
+    },
+    "preview": {
+      "status": "already_open",
+      "task": "What is the invoice total on this document?",
+      "checks": []
+    },
+    "quicktime-player": {
+      "status": "verified",
+      "task": "What is the meeting time on this video?",
+      "checks": [
+        "exact_visible_value"
+      ]
+    },
+    "colorsync-utility": {
+      "status": "already_open",
+      "task": "Sample the center color",
+      "checks": []
+    },
+    "aseprite": {
+      "status": "no_window",
+      "task": "Sample the center color",
+      "checks": []
+    },
+    "photoshop": {
+      "status": "already_open",
+      "task": "What is the project name on this image?",
+      "checks": []
+    },
+    "xcode": {
+      "status": "no_window",
+      "task": "Select the complete sample text, then select its last character",
+      "checks": []
+    },
+    "chrome": {
+      "status": "verified",
+      "task": "Check box, verify new heading and insert text into local page",
+      "checks": [
+        "heading",
+        "text",
+        "caret"
+      ]
+    }
+  },
+  "arc": {
+    "summary": {
+      "abstained": 15,
+      "correct": 4,
+      "errors": 0,
+      "incorrect": 1,
+      "solved": 4,
+      "tasks": 20,
+      "test_inputs": 20,
+      "timeouts": 0
+    },
+    "manifest_sha256": "e3a0380efd01827cafe63f3d8486f8daad3d5f56e4eb3a1776e77ab7b20ddb1d",
+    "results": [
+      {
+        "exact": true,
+        "id": "00576224",
+        "outcomes": [
+          "correct"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "009d5c81",
+        "outcomes": [
+          "incorrect"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "00dbd492",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "03560426",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "05a7bcf2",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "0607ce86",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "0692e18c",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": true,
+        "id": "070dd51e",
+        "outcomes": [
+          "correct"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "08573cc6",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "0934a4d8",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "09c534e7",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "0a1d4ef5",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "0a2355a6",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "0b17323b",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "0bb8deee",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "0becf7df",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": true,
+        "id": "0c786b71",
+        "outcomes": [
+          "correct"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": true,
+        "id": "0c9aba6e",
+        "outcomes": [
+          "correct"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "0d87d2a6",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      },
+      {
+        "exact": false,
+        "id": "0e671a1a",
+        "outcomes": [
+          "abstained"
+        ],
+        "test_count": 1
+      }
+    ]
+  }
+}

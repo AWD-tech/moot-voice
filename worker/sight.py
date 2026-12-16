@@ -27,6 +27,8 @@ def screen_intent(phrase):
             if not re.search(r"\bpdf (?:editor|reader|format|tool|software|extension|standard)\b",words):
                 return "pdf_title"
     target = r"(?:(?:my|the|this|your) )?(?:(?:active|current|front|focused) )?(?:screen|display|window|desktop)"
+    if re.fullmatch(rf"(?:inspect|describe|show me|read) {target} (?:in (?:more )?detail|more closely)|(?:take a )?(?:closer|detailed) look at {target}",words):
+        return "read"
     if re.fullmatch(rf"(?:read|transcribe|extract)(?: (?:the )?text (?:on|in|from))? {target}", words):
         return "read"
     if re.fullmatch(rf"(?:describe|summarize|summarise) {target}", words):
@@ -41,25 +43,53 @@ def screen_intent(phrase):
         return "summary"
 
 
+async def launch_helper(path):
+    """Separate framework warmup from the deadline for the first real request."""
+    child=await asyncio.create_subprocess_exec(
+        sys.executable,'-Esu',str(path),'--signal-ready',
+        stdin=-1,stdout=-1,stderr=asyncio.subprocess.DEVNULL)
+    try:
+        if await asyncio.wait_for(child.stdout.readline(),20)!=b'ready\n':
+            raise OSError('Mac helper exited before it was ready')
+        return child
+    except (Exception,asyncio.CancelledError):
+        if child.returncode is None:
+            try:child.kill()
+            except ProcessLookupError:pass
+        await child.wait()
+        raise
+
+
 class Sight:
-    def __init__(self):
+    def __init__(self,on_watch_stop=None):
         self.live=False
         self.process=None
+        self.on_watch_stop=on_watch_stop
+        self._serial=asyncio.Lock()
+        self._listener=self._reply=None
+        self._sequence=0
 
     async def warm(self):
         # Import the macOS frameworks early. The helper blocks on stdin until
         # a user asks a question or explicitly starts a watch session.
-        if self.process is None or self.process.returncode is not None:
+        if self.process is not None and self.process.returncode is not None:
+            self._watch_stopped()
+            await self.close()
+        if self.process is None:
             try:
-                self.process=await asyncio.create_subprocess_exec(
-                    sys.executable,'-Esu',str(Path(__file__).with_name("screen_reader.py")),
-                    stdin=-1,stdout=-1,stderr=asyncio.subprocess.DEVNULL)
+                self.process=await launch_helper(Path(__file__).with_name("screen_reader.py"))
             except OSError:
                 self.process=None
 
     async def close(self):
         self.live=False
         child,self.process=self.process,None
+        listener,self._listener=self._listener,None
+        if self._reply and not self._reply.done():
+            self._reply.set_exception(OSError('Reader closed'))
+        if listener and listener is not asyncio.current_task():
+            listener.cancel()
+            await asyncio.gather(listener,return_exceptions=True)
         if child:
             if child.returncode is None:
                 try:child.terminate()
@@ -69,26 +99,71 @@ class Sight:
                 child.kill()
                 await child.wait()
 
-    async def request(self,op,**args):
+    def _watch_stopped(self):
+        was_live,self.live=self.live,False
+        if was_live and self.on_watch_stop:self.on_watch_stop()
+
+    async def _listen(self,child):
+        # One consumer handles unsolicited privacy notifications and replies.
+        # An old, duplicate or malformed reply must never answer a new query.
         try:
-            await self.warm()
-            p=self.process
-            if p is None:raise OSError("Cannot launch screen reader")
-            p.stdin.write((json.dumps(dict(op=op,**args))+'\n').encode())
-            await p.stdin.drain()
-            result=json.loads(await asyncio.wait_for(p.stdout.readline(),6))
-            self.live=result['watching']
-            if result.pop('restart',False):await self.close()
-            return result
-        except asyncio.CancelledError:
-            await self.close()
-            raise
-        except (OSError,ValueError,asyncio.TimeoutError,KeyError):
-            await self.close()
-            return dict(answer="Screen reader stopped. Check Moot’s permissions and try again.",watching=False)
+            while child is self.process:
+                packet=json.loads(await child.stdout.readline())
+                if child is not self.process:return
+                if packet=={'event':'watchStopped'}:
+                    self._watch_stopped()
+                    continue
+                if (not isinstance(packet,dict) or type(packet.get('watching')) is not bool
+                        or type(packet.get('requestID')) is not int or packet.pop('requestID')!=self._sequence
+                        or self._reply is None or self._reply.done()):
+                    raise ValueError('Unexpected screen reply')
+                self.live=packet['watching']
+                self._reply.set_result(packet)
+        except (OSError,ValueError):
+            if child is self.process:
+                self._watch_stopped()
+                await self.close()
+
+    async def request(self,op,**args):
+        async with self._serial:
+            try:
+                await self.warm()
+                p=self.process
+                if p is None:raise OSError("Cannot launch screen reader")
+                if self._listener is None:self._listener=asyncio.create_task(self._listen(p))
+                self._sequence+=1
+                self._reply=asyncio.get_running_loop().create_future()
+                p.stdin.write((json.dumps(dict(op=op,requestID=self._sequence,**args))+'\n').encode())
+                await p.stdin.drain()
+                # First use of the accurate Vision recognizer can require
+                # model initialization. Stop still cancels immediately.
+                limit=16 if op in ('read','extract','pdf_read') else 6
+                result=await asyncio.wait_for(self._reply,limit)
+                if result.pop('restart',False):await self.close()
+                # Watch-off may have followed this reply in the same read.
+                result['watching']=self.live
+                return result
+            except asyncio.CancelledError:
+                if self._reply:self._reply.cancel()
+                await self.close()
+                raise
+            except asyncio.TimeoutError:
+                if self._reply:self._reply.cancel()
+                await self.close()
+                return dict(answer="Screen reading timed out. Try again.",watching=False)
+            except (OSError,ValueError,KeyError):
+                if self._reply:self._reply.cancel()
+                await self.close()
+                return dict(answer="Screen reader stopped. Check Moot’s permissions and try again.",watching=False)
+            finally:self._reply=None
 
     async def command(self,text):
         text=re.sub(r'^(?:please |(?:can|could|would) you )+','',text.strip().rstrip('?!.'),flags=re.I)
+        import visual_questions
+        question=visual_questions.parse(text)
+        if question:
+            op,target=question
+            return await self.request(op,target=target)
         s=text.casefold().replace('’',"'")
         if self.live and s in ('show me','show me that','show me where','show me what changed'):
             return await self.request('find',target='that',kind='point')

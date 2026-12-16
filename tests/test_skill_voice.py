@@ -56,9 +56,9 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         self.ask.return_value=('','Click Save')
         await self.say('Create a spreadsheet for a personal budget')
         self.search.assert_awaited_once_with('xlsx','all')
-        self.assertEqual(await self.say('Confirm'),'Click Save')
+        self.assertIn('request that action directly',await self.say('Confirm'))
         self.driver.assert_not_awaited()
-        self.assertTrue(self.app.pending)
+        self.assertIsNone(self.app.pending)
         await self.say('Cancel')
         self.driver.assert_not_awaited()
 

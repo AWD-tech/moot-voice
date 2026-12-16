@@ -2,9 +2,11 @@
 import re
 import time
 import unicodedata
-from collections import deque
+import app_names, handoff
 
 LIMIT = 8
+CLICK_ROLES = ('AXButton','AXCheckBox','AXRadioButton','AXSwitch','AXDisclosureTriangle',
+               'AXTab','AXTextArea','AXTextField','AXComboBox')
 _OPEN = ('open', 'show', 'switch to', 'focus')
 _VERB = r'(?:switch\s+to|(?:un)?minimi[sz]e|restore|bring|open|show|focus|(?:un)?hide|click|tap|press|scroll|type|menu)'
 _SPLIT = re.compile(
@@ -19,27 +21,73 @@ _RISK = re.compile(
     r'delete|erase|discard|remove|trash|empty|reset|clear|save|replace|overwrite|'
     r'lock|unlock|password|passcode|security|private|sign|login|log|'
     r'install|uninstall|download|update|apply|run|execute|call|join|connect|'
-    r'commit|merge|push|close|quit|exit|enable|disable|block|report)\b', re.I)
+    r'commit|merge|push|close|quit|exit|enable|disable|block|report|cancel|'
+    r'unsubscribe|start|stop|place|authorise|permission|permissions|'
+    r'authenticate|authentication|trust|elevate|administrator|'
+    r'restart|reboot|shutdown|shut down|power off|force quit|eject|'
+    r'export|broadcast|transmit|sync|resend|email|airdrop|'
+    r'permanently|destroy|wipe|format disk|revoke|consent|'
+    r'touch id|accessibility|screen recording|full disk access)\b', re.I)
 
 def _label(s):
     return ' '.join(unicodedata.normalize('NFKC', str(s)).casefold().split())
 
 def _sensitive(s):
     # Include accessibility descriptions, hidden-direction characters,
-    # full-width text, and button names separated by ASCII punctuation.
-    return (not str(s).isprintable() or
-            bool(_RISK.search(_label(s).replace('_',' '))) or
-            bool(_RISK.search(re.sub(r'[^\w\s]|_', '', _label(s)))))
+    # full-width text, and accessible identifiers such as "sendMessage".
+    words = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', str(s))
+    compact = re.sub(r'[^\w\s]|_', '', _label(s))
+    return (handoff.protected(s) or not str(s).isprintable() or
+            bool(_RISK.search(_label(words).replace('_',' '))) or
+            bool(_RISK.search(compact)) or bool(_RISK.search(compact.replace(' ',''))))
+
+def protected_context(q, window, field=None):
+    """Refuse implicit actions on modal prompts and private inputs."""
+    if field is not None and (q.attr(field,'ProtectedContent') or
+            q.attr(field,'Role')=='AXSecureTextField' or q.attr(field,'Subrole')=='AXSecureTextField'):
+        return True
+    if not window:return False
+    return bool(handoff.protected(q.attr(window,'Title')) or q.attr(window,'Modal') or q.attr(window,'ProtectedContent') or
+                q.attr(window,'Role') in ('AXSheet','AXDialog','AXAlert') or
+                q.attr(window,'Subrole') in ('AXDialog','AXSystemDialog','AXSecurityDialog','AXAlert') or
+                q.attr(window,'Sheets'))
+
+
+def button_risk(q, element):
+    """A return-key default or destructive control can have a harmless label."""
+    window = q.attr(element, 'Window')
+    if protected_context(q, window, element):
+        return 'Protected prompt'
+    if q.attr(element, 'Role') != 'AXButton':
+        return ''
+    subrole = q.attr(element, 'Subrole')
+    if (subrole in ('AXDestructiveButton', 'AXDeleteButton', 'AXCloseButton')
+            or q.attr(element, 'Destructive') == True):
+        return 'Destructive button'
+    if (subrole == 'AXDefaultButton' or q.attr(element, 'Default') == True
+            or (window and q.attr(window, 'DefaultButton') == element)):
+        return 'Default button'
+    return ''
+
 
 def _check_control(q, element, target):
-    labels = tuple(str(q.attr(element,k) or '') for k in ('Title','Description','PlaceholderValue'))
-    if any(_sensitive(s) for s in labels):
+    labels = tuple(str(q.attr(element,k) or '') for k in ('Title','Description','PlaceholderValue','Help','Identifier'))
+    if button_risk(q, element) or any(_sensitive(s) for s in labels):
         raise _Halt('Review this sensitive action separately.')
     visible = labels[0] or labels[2] or labels[1]
     if (not visible or _label(visible) != _label(target) or
-            q.attr(element,'Enabled') != True or q.attr(element,'Subrole') == 'AXSecureTextField'):
+            q.attr(element,'Enabled') != True or q.attr(element,'Hidden') or
+            q.attr(element,'ProtectedContent') or q.attr(element,'Subrole') == 'AXSecureTextField'):
         raise _Halt('The visible control changed or could not be verified.')
     return labels
+
+
+def control_labels(q, element, target):
+    """Snapshot all verified labels for rechecking at the moment of dispatch."""
+    try:
+        return _check_control(q, element, target)
+    except _Halt:
+        return None
 
 def _parts(text):
     """Mask quoted literals before finding sequence boundaries."""
@@ -104,6 +152,11 @@ def _command(raw):
             return
         verb, target = command
         target = target or 'window'
+        # A leading explicit switch is allowed without a previous window pin.
+        # An ambiguous target must never qualify for that exception.
+        if verb in _OPEN and _label(target) in (
+                'window','current','this','active','app','application','a','the','my'):
+            return
     if not target or len(target) > 100 or not re.search(r'\w', target):
         return
     return verb, target
@@ -123,6 +176,12 @@ def _invalid_transition(commands):
 def plan(text):
     parts = _parts(text)
     if not 2 <= len(parts) <= LIMIT:
+        return []
+    return normalize(parts)
+
+def normalize(parts):
+    """Validate separate commands without joining and re-splitting quoted text."""
+    if not 1 <= len(parts) <= LIMIT:
         return []
     commands = [_command(p) for p in parts]
     if not all(commands) or _invalid_transition(commands):
@@ -162,19 +221,35 @@ def _wait(stop, probe, seconds, failure):
         time.sleep(.05)
 
 
-def keyboard_events(q):
-    # Compare only event counts. Do not capture keys or typed text.
-    return q.q.CGEventSourceCounterForEventType(q.q.kCGEventSourceStateHIDSystemState, q.q.kCGEventKeyDown)
-
-
 class _Mac:
     """Keep the focused window pinned unless the plan explicitly changes it."""
     def __init__(self, q, stop):
-        self.q, self.stop = q, stop
+        self.q, self.cancelled = q, stop
         self.pin = None
+        self.expected_field = None
+        self.expected_context = None
         self.changed = {}
         self.last_changed = None
-        self.keys = keyboard_events(q)
+        self.inputs = q.input_stamp()
+        self.before_dispatch = None
+
+    def dispatching(self):
+        # A step can activate an app and then change its window. Mark the
+        # first possible mutation once, after read-only validation.
+        _cancelled(self.stop)
+        if self.before_dispatch:
+            self.before_dispatch()
+            self.before_dispatch = None
+            _cancelled(self.stop)
+
+    def stop(self):
+        if self.cancelled():
+            return True
+        # Sequences use AX actions only. No sequence issues key or pointer
+        # downs, so any physical input during a nested wait is an interruption.
+        if self.inputs is None or self.q.input_stamp() != self.inputs:
+            raise _Halt('Input changed or could not be checked. Check the current step.')
+        return False
 
     def is_set(self):
         return self.stop()
@@ -183,33 +258,58 @@ class _Mac:
         q = self.q
         pid = q.front()
         if pid <= 0 or pid in (q.os.getpid(), q.os.getppid()):
-            raise _Halt('Focus a target app first.')
+            return
+        owner = q.kit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if not owner or owner.isHidden():
+            return
         app = q.ax.AXUIElementCreateApplication(pid)
         q.ax.AXUIElementSetMessagingTimeout(app, .25)
-        win = q.attr(app, 'FocusedWindow') or q.attr(app, 'MainWindow')
-        if not win:
+        win = q.attr(app, 'FocusedWindow')
+        if not win or q.attr(win, 'Minimized') != False or q.front() != pid:
             return
         return pid, app, win
 
     def _ensure(self):
         _cancelled(self.stop)
-        if keyboard_events(self.q) != self.keys:
-            raise _Halt('Keyboard activity detected. Check the current step.')
         if not self.pin or self._front() != self.pin:
             raise _Halt('The focused window changed.')
+        if protected_context(self.q,self.pin[2],self.q.attr(self.pin[1],'FocusedUIElement')):
+            raise _Halt('Leave the protected prompt or field first.')
         _cancelled(self.stop)
+
+    def prepare_next(self, verb):
+        # The same AX window can silently switch documents or replace focus.
+        # Take the next step's baseline only after observing the previous result.
+        self.expected_context = self.expected_field = None
+        if not self.pin:
+            return
+        self._ensure()
+        _, app, win = self.pin
+        self.expected_context = self.q.context(win)
+        if verb == 'type':
+            from effects import field_stamp
+            self.expected_field = field_stamp(self.q, app, win)
+            if self.expected_field is None:
+                raise _Halt('No focused text field for the next step.')
+
+    def _matches(self,owner,target):
+        if app_names.key(owner.localizedName())==app_names.key(target):
+            return True
+        matches=self.q.running_apps(target)
+        return len(matches)==1 and matches[0].processIdentifier()==owner.processIdentifier()
 
     def _switch(self, verb, target):
         q = self.q
-        if q.norm(target) in self.changed:
+        if app_names.key(target) in self.changed:
             return self._restore(target)
         def current():
             item = self._front()
             if item:
                 owner = q.kit.NSRunningApplication.runningApplicationWithProcessIdentifier_(item[0])
-                if owner and q.norm(owner.localizedName()) == q.norm(target):
+                if owner and self._matches(owner,target):
                     return item
         _cancelled(self.stop)
+        self.dispatching()
         result = q.perform(verb + ' ' + target, self)
         if not result or not result.startswith(('Opened ', 'Focused ')):
             raise _Halt(result or 'Could not switch apps.')
@@ -219,9 +319,9 @@ class _Mac:
         q = self.q
         pid, _, win = self.pin
         owner = q.kit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
-        if not owner or (target.lower() != 'window' and q.norm(owner.localizedName()) != q.norm(target)):
+        if not owner or (target.lower() != 'window' and not self._matches(owner,target)):
             raise _Halt('Focus the named app before changing its window.')
-        key = q.norm(owner.localizedName())
+        key = app_names.key(owner.localizedName())
         if key in self.changed:
             raise _Halt('Restore the previous window first.')
         reference = q.WindowReference()
@@ -232,6 +332,7 @@ class _Mac:
         if reference.act({'verb':'verify', 'ref':token}, self) != 'ready':
             raise _Halt('The focused window changed.')
         self._ensure()
+        self.dispatching()
         result = reference.act({'verb':verb, 'ref':token}, self)
         if result != ('Minimized.' if verb == 'minimize' else 'Hidden.'):
             raise _Halt('The app refused the window change.')
@@ -240,20 +341,26 @@ class _Mac:
                 return q.attr(win,'Minimized') == True
             return q.front() != pid and owner.isHidden()
         _wait(self.stop, changed, 1.5, 'Could not verify the window change.')
-        self.changed[key] = (self.pin, reference, token)
+        self.changed[key] = (self.pin, reference, token, verb)
         self.last_changed = key
         self.pin = None
 
     def _restore(self, target):
-        key = self.last_changed if target == 'window' else self.q.norm(target)
+        key = self.last_changed if target == 'window' else app_names.key(target)
         if key not in self.changed:
             raise _Halt('That window was not changed in this sequence.')
-        pin, reference, token = self.changed[key]
+        pin, reference, token, verb = self.changed[key]
+        pid, _, win = pin
+        owner = self.q.kit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if not owner or (verb == 'hide' and not owner.isHidden()) or (
+                verb == 'minimize' and self.q.attr(win, 'Minimized') != True):
+            raise _Halt('The original window state changed.')
         _cancelled(self.stop)
+        self.dispatching()
         if reference.act({'verb':'restore', 'ref':token}, self) != 'Restored.':
             raise _Halt('Could not restore the original window.')
+        _wait(self.stop, lambda:self._front() == pin, 1, 'Could not verify the restored window.')
         self.pin = pin
-        self._ensure()
         del self.changed[key]
         self.last_changed = None
 
@@ -262,13 +369,14 @@ class _Mac:
         # one running app, never launch a missing app in order to hide it.
         q = self.q
         owners = q.running_apps(target)
-        if len(owners) != 1 or q.norm(target) in self.changed:
+        if len(owners) != 1 or app_names.key(target) in self.changed:
             raise _Halt('Name a different running app.')
         owner = owners[0]
         pid = owner.processIdentifier()
         if pid in (q.os.getpid(), q.os.getppid()):
             raise _Halt('Name a different running app.')
         _cancelled(self.stop)
+        self.dispatching()
         if not owner.activateWithOptions_(q.kit.NSApplicationActivateIgnoringOtherApps):
             raise _Halt('Could not focus the named app.')
         def focused():
@@ -280,11 +388,12 @@ class _Mac:
     def _menu(self, target):
         from menu_actions import perform
         pid, app, window = self.pin
-        before = self.q.attr(app,'Windows') if target == 'new window' else None
+        before = tuple(self.q.attr(app,'Windows') or ()) if target == 'new window' else None
         if target == 'new window' and not before:
             raise _Halt('Could not identify existing windows.')
         self._ensure()
-        error = perform(pid, window, target, self.stop)
+        hooks = {"before_dispatch": self.dispatching} if self.before_dispatch else {}
+        error = perform(pid, window, target, self.stop, **hooks)
         if error is not None:
             raise _Halt(error)
         if target == 'new window':
@@ -301,72 +410,17 @@ class _Mac:
         self._ensure()
 
     def _type(self, target):
-        q = self.q
+        from effects import type_text
         _, app, win = self.pin
-        field = q.attr(app, 'FocusedUIElement')
-        if (q.attr(field, 'Role') not in ('AXTextField','AXTextArea','AXComboBox') or
-                q.attr(field, 'Subrole') == 'AXSecureTextField' or
-                q.attr(field,'Window') != win or
-                any(re.search(r'password|passcode|secret|token|credit card|security code', str(q.attr(field,k)), re.I)
-                    for k in ('Title','Description','PlaceholderValue'))):
-            raise _Halt('Focus an ordinary, non-secret text field.')
-        value = q.attr(field,'Value')
-        selection = q.attr(field,'SelectedTextRange')
-        if not isinstance(value,str) or selection is None:
-            raise _Halt('Cannot verify typing in that field.')
-        ok, r = q.ax.AXValueGetValue(selection, q.ax.kAXValueCFRangeType, None)
-        original = value.encode('utf-16-le')
-        if not ok or r[0] < 0 or r[1] < 0 or 2*(r[0]+r[1]) > len(original):
-            raise _Halt('Cannot verify the text selection.')
-        expected = original[:2*r[0]] + target.encode('utf-16-le') + original[2*(r[0]+r[1]):]
-        self._ensure()
-        updated = q.attr(field,'SelectedTextRange')
-        if (not updated or q.ax.AXValueGetValue(updated,q.ax.kAXValueCFRangeType,None) != (True,r)
-                or q.attr(app,'FocusedUIElement') != field or q.attr(field,'Value') != value):
-            raise _Halt('The text selection changed.')
-        _cancelled(self.stop)
-        if q.ax.AXUIElementSetAttributeValue(field, 'AXSelectedText', target):
-            raise _Halt('The field refused to insert text.')
-        def verified():
-            self._ensure()
-            after = q.attr(field,'Value')
-            return isinstance(after,str) and after.encode('utf-16-le') == expected
-        _wait(self.stop, verified, 1, 'The inserted text did not match.')
+        error = type_text(self.q, app, win, target, self.stop, self._ensure, expected=self.expected_field, before_dispatch=self.dispatching)
+        if error is not None:
+            raise _Halt(error)
 
     def _scroll(self, target):
-        q = self.q
-        _, _, win = self.pin
-        todo, bars = deque([win]), []
-        until = time.monotonic()+1
-        while todo:
-            _cancelled(self.stop)
-            if time.monotonic() > until:
-                raise _Halt('Could not identify one scroll area.')
-            item = todo.popleft()
-            bar = q.attr(item,'VerticalScrollBar')
-            if bar:
-                bars.append(bar)
-                if len(bars)>1:break
-            if q.attr(item,'Role') not in ('AXRow','AXStaticText','AXImage','AXTextField'):
-                todo.extend(q.attr(item,'VisibleChildren') or q.attr(item,'Children') or [])
-        if len(bars) != 1:
-            raise _Halt('Need exactly one accessible scroll area.')
-        bar = bars[0]
-        start = q.attr(bar,'Value')
-        if not isinstance(start,(float,int)):
-            raise _Halt('Cannot read the scroll position.')
-        direction = 1 if target == 'down' else -1
-        pos = max(0, min(1, start+direction*.2))
-        if pos == start:
-            raise _Halt('Already at the edge.')
-        self._ensure()
-        if q.ax.AXUIElementSetAttributeValue(bar,'AXValue',pos):
-            raise _Halt('The app refused to scroll.')
-        def moved():
-            self._ensure()
-            value = q.attr(bar,'Value')
-            return isinstance(value,(int,float)) and (value-start)*direction > 0
-        _wait(self.stop, moved, 1, 'Could not verify scrolling.')
+        from effects import scroll
+        error = scroll(self.q, self.pin[2], target, self.stop, self._ensure, before_dispatch=self.dispatching)
+        if error is not None:
+            raise _Halt(error)
 
     def _click(self, target):
         q = self.q
@@ -379,41 +433,30 @@ class _Mac:
             return found[0] if found else None
         element, xy = _wait(self.stop, match, 1.25, 'No unique visible control matched.')
         role = q.attr(element,'Role')
+        if role not in CLICK_ROLES:
+            raise _Halt('Cannot verify that kind of control.')
         labels = _check_control(q, element, target)
-        # Only the pressed control counts as evidence. A changing clock,
-        # unrelated sibling text or dropped accessibility request proves nothing.
-        toggle = role in ('AXCheckBox','AXRadioButton','AXSwitch','AXTab')
-        keys = ('Selected','Expanded','Value') if toggle else ('Title','Enabled','Selected','Expanded')
-        before = {key:q.attr(element,key) for key in keys}
-        self._ensure()
-        if (q.point(element) != xy or not q.hit(element,xy) or q.attr(element,'Role') != role or
-                _check_control(q, element, target) != labels):
-            raise _Halt('The control changed.')
-        _cancelled(self.stop)
-        field = role in ('AXTextArea','AXTextField','AXComboBox')
-        if field:
-            rc = q.ax.AXUIElementSetAttributeValue(element,'AXFocused',True)
-        else:
-            rc = q.ax.AXUIElementPerformAction(element,'AXPress')
-        if rc:
-            raise _Halt('The control did not accept the action.')
-        def changed():
+        from effects import click
+        def dispatch():
+            if (q.attr(element,'Window') != win or q.point(element) != xy or
+                    not q.on_display(win,xy) or not q.hit(element,xy) or
+                    q.attr(element,'Role') != role or _check_control(q, element, target) != labels):
+                raise _Halt('The control changed.')
             self._ensure()
-            if field:
-                return q.attr(app,'FocusedUIElement') == element
-            if q.attr(element,'Role') != role:
-                return False
-            for key, old in before.items():
-                new = q.attr(element,key)
-                if old is not None and new is not None and new != old:
-                    return True
-            return False
-        _wait(self.stop, changed, 1.3, 'Control pressed, but no change verified. Check it before retrying.')
+            self.dispatching()
+            if role in ('AXTextArea','AXTextField','AXComboBox'):
+                return q.ax.AXUIElementSetAttributeValue(element,'AXFocused',True)
+            return q.ax.AXUIElementPerformAction(element,'AXPress')
+        error = click(q, app, element, self.stop, self._ensure, dispatch)
+        if error is not None:
+            raise _Halt(error)
 
     def do(self, index, verb, target):
         _cancelled(self.stop)
-        if keyboard_events(self.q) != self.keys:
-            raise _Halt('Keyboard activity detected. Check the current step.')
+        if self.expected_context is not None and self.q.context(self.pin[2]) != self.expected_context:
+            raise _Halt('The window or document changed.')
+        if self.pin and (verb in _OPEN or verb == 'restore'):
+            self._ensure()
         if verb in _OPEN:
             return self._switch(verb,target)
         if verb == 'restore':
@@ -439,9 +482,9 @@ class _Mac:
             raise _Halt('Unsupported step.')
 
 
-def execute(steps, stop, report, expected=None):
+def execute(steps, stop, report, expected=None, expected_field=None, *, checkpoint=None, allow_single=False):
     """Execute only after explicit confirmation. Never retry an issued action."""
-    if not isinstance(steps,list) or not 2 <= len(steps) <= LIMIT:
+    if not isinstance(steps,list) or not (1 if allow_single else 2) <= len(steps) <= LIMIT:
         return 'Review a sequence of 2–8 actions.'
     commands = [_command(step) for step in steps]
     if not all(commands):
@@ -449,23 +492,35 @@ def execute(steps, stop, report, expected=None):
     invalid = _invalid_transition(commands)
     if invalid:
         return invalid
+    if expected and commands[0][0] == 'type' and expected_field is None:
+        return 'The reviewed text field was not identified. No further actions.'
     import quick as q
     if not q.ready(False):
         return 'Enable Accessibility for Moot in Privacy & Security first.'
     with q.objc.autorelease_pool():
         control = _Mac(q, stop)
         control.expected = expected
-        for i, (verb, target) in enumerate(commands):
-            try:
+        control.expected_field = expected_field
+        verified = 0
+        try:
+            for i, (verb, target) in enumerate(commands):
                 _cancelled(stop)
                 report(f'Step {i+1}/{len(commands)} · {verb.capitalize()}')
+                if checkpoint:
+                    control.before_dispatch = lambda n=i+1:checkpoint('started',n)
                 control.do(i,verb,target)
-                _cancelled(stop)
-            except _Halt as exc:
-                return f'Step {i+1}/{len(commands)}. {exc} No further actions.'
-            except Exception:
-                return f'Could not verify step {i+1}/{len(commands)}. No further actions.'
-    # macOS can acknowledge a menu press before its effects appear.
-    if any(verb == 'menu' for verb, _ in commands):
-        return f'Sent all {len(commands)} steps.'
+                verified = i+1
+                if checkpoint:checkpoint('verified',verified)
+                _cancelled(control.stop)
+                if i+1 < len(commands):
+                    control.prepare_next(commands[i+1][0])
+        except _Halt as exc:
+            return f'Step {i+1}/{len(commands)}. {exc} No further actions.'
+        except Exception:
+            return f'Could not verify step {i+1}/{len(commands)}. No further actions.'
+        finally:
+            # A killed helper cannot emit this. The host must then assume
+            # the last write might have been issued and decline to resume.
+            if checkpoint:checkpoint('sealed',verified)
+    if len(commands)==1:return 'Verified the remaining step.'
     return f'Verified all {len(commands)} steps.'

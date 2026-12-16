@@ -33,7 +33,7 @@ Say “Use tool count words with six tall green trees.” Review the name and in
 
 - Use a lowercase spoken name, such as `count words`. The executable must use an absolute path. Process arguments are fixed by the configuration.
 - Set `input` to the tool’s one text parameter. The words after “with” become that parameter only. For a tool without arguments, omit `input` and say “Use tool” followed by the name.
-- By default, Moot reports completion or an error. Set `result` to `number` only for tools that return a single short, non-sensitive decimal number. Arbitrary server replies are never spoken.
+- Moot reports when a tool returns or fails. A response cannot independently verify an external change. Set `result` to `number` only for tools that return a single short, non-sensitive decimal number. Arbitrary server replies are never spoken.
 - The server starts after confirmation and ends after one call. Check the effect before retrying a failed or interrupted request. A timeout does not reverse earlier changes.
 - Skill listings cannot add tools. Register each tool locally. Removing its entry disables future use.
 

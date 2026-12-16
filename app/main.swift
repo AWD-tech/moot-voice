@@ -4,8 +4,22 @@ import Carbon.HIToolbox
 
 final class VoicePanel:NSPanel {
     override var canBecomeKey:Bool {true}
+    var toggleInput: (() -> Void)?
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if isKeyWindow && event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+            && event.charactersIgnoringModifiers == "d" {
+            if !event.isARepeat { toggleInput?() }
+            return true
+        }
+        return super.performKeyEquivalent(with:event)
+    }
 }
 final class Glyph:NSButton {
+    var cue: InteractionSounds.Cue? = .tap
+    override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
+        if let cue, isEnabled { InteractionSounds.shared.play(cue) }
+        return super.sendAction(action, to: target)
+    }
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
     var glyph="" {didSet{needsDisplay=true}}
     var fill=MootPalette.pill {didSet{needsDisplay=true}}
@@ -31,6 +45,10 @@ final class Glyph:NSButton {
     }
 }
 final class PillPicker:NSPopUpButton {
+    override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
+        InteractionSounds.shared.play(.tap)
+        return super.sendAction(action, to: target)
+    }
     override func draw(_ dirtyRect:NSRect) {
         let radius=bounds.height/2
         let path=NSBezierPath(roundedRect:bounds,xRadius:radius,yRadius:radius)
@@ -50,12 +68,52 @@ final class PillPicker:NSPopUpButton {
         MootPalette.ink.setStroke();arrows.stroke()
     }
 }
-final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
+final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate,NSTextFieldDelegate{
+    private var typingReviewID: String?
+    func controlTextDidChange(_ note: Notification) {
+        guard let field = note.object as? NSTextField, field === prompt else { return }
+        if prompt.stringValue.isEmpty { typingReviewID = nil }
+        else if typingReviewID == nil { typingReviewID = reviewID }
+    }
     let accessSetup = PermissionSetup()
     var creditPanel: NSPanel?
+    let woofVoices = ["Juno","Juno Low","Juno Bright","Mira","Mira Low","Mira Bright"]
+    var woofBundle: URL? {
+        guard let url = Bundle.main.url(forResource:"Woof",withExtension:nil),
+              FileManager.default.fileExists(atPath:url.appendingPathComponent("woof_int8.npz").path)
+              else { return nil }
+        return url
+    }
     let worker=Process(),input=Pipe(),output=Pipe(),audio=VoiceAudio()
     let overlay=MootOverlay(),watchIndicator=Glyph()
     var watching=false
+    private let camera=MotionCamera()
+    private var cameraID:String?
+    private var triggerState=""
+    private var suggestions:[String]=[]
+    private func stopCamera(){
+        cameraID=nil
+        camera.stop()
+        triggerState=""
+    }
+    private func sensors(_ event:[String:Any]){
+        if event["cameraOff"] as? Bool == true { stopCamera() }
+        if let id=event["cameraStop"] as? String, id==cameraID { stopCamera() }
+        if let state=event["triggerState"] as? String { triggerState=state }
+        if let trigger=event["cameraStart"] as? String, let id=event["triggerID"] as? String {
+            cameraID=id
+            triggerState="Camera"
+            camera.start(trigger:trigger) { [weak self] value in
+                guard let self, self.cameraID == id else { return }
+                if value.hasPrefix("error:") { self.stopCamera() }
+                self.send(["op":"motion","event":value,"triggerID":id])
+            }
+        }
+        if let mode=event["inputMode"] as? String {
+            if mode=="typing" { typeInstead() }
+            else if mode=="mute" { endMic(); typing=true }
+        }
+    }
     let queue=DispatchQueue(label:"voice.pipe")
     let panel=VoicePanel(contentRect:NSRect(x:0,y:0,width:356,height:108),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
     let surface=NSView(frame:NSRect(x:0,y:0,width:356,height:108))
@@ -87,6 +145,7 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
         panel.isReleasedWhenClosed=false;panel.delegate=self;panel.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary]
         panel.becomesKeyOnlyIfNeeded=true
         panel.contentView=MootPalette.glass(surface,radius:23)
+        overlay.onDismiss = { [weak self] id in self?.send(["op":"dismiss","anchor":id]) }
         NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.keyDown]) { [weak self] event in
             guard let self, self.pop.isVisible else {return event}
             if event.type == .keyDown {
@@ -98,6 +157,15 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
         }
         NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown]) { [weak self] _ in self?.hidePopover() }
         button(mic,"Listen",#selector(toggle),12,59,38,38,"mic.fill")
+        InteractionSounds.shared.onClip = { [weak self] bytes in
+            guard let self, self.listening else { return }
+            self.send(["op":"cue","wave":bytes.base64EncodedString()])
+        }
+        InteractionSounds.shared.prepare()
+        mic.cue=nil
+        stopButton.cue=nil
+        sendButton.cue=nil
+        runAction.cue = .confirm
         mic.fill=accent;mic.tint=MootPalette.onAccent;mic.size=17
         state.font = .systemFont(ofSize:14,weight:.semibold);state.lineBreakMode = .byTruncatingTail;add(state,60,68,136,20)
         button(watchIndicator,"Stop watching",#selector(watchScreen),171,63.5,29,29,"eye.fill")
@@ -111,8 +179,8 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
         voice.addItems(withTitles:["System","eSpeak NG"])
         let home = FileManager.default.homeDirectoryForCurrentUser
         let woof = ["Library/Application Support/MootVoice/woof/underdog_woof/__init__.py", ".local/bin/woof-tts"]
-        if woof.contains(where: { FileManager.default.fileExists(atPath: home.appendingPathComponent($0).path) }) {
-            voice.addItems(withTitles:["Juno","Mira"])
+        if woofBundle != nil || woof.contains(where: { FileManager.default.fileExists(atPath: home.appendingPathComponent($0).path) }) {
+            voice.addItems(withTitles:woofVoices)
         }
         voice.addItem(withTitle:"Off")
         for (control,key) in [(provider,"provider"),(voice,"voice")] {
@@ -123,7 +191,7 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
         }
         field.boxType = .custom;field.fillColor=MootPalette.pill;field.borderWidth=0;field.cornerRadius=19
         add(field,12,11,332,38)
-        prompt.placeholderString="Ask Moot…";prompt.target=self;prompt.action = #selector(sendText)
+        prompt.placeholderString="Ask Moot…";prompt.target=self;prompt.action = #selector(sendText);prompt.delegate=self
         prompt.isBordered=false;prompt.drawsBackground=false;prompt.font = .systemFont(ofSize:14);prompt.focusRingType = .none
         prompt.setAccessibilityLabel("Ask Moot");add(prompt,24,20,271,20)
         button(sendButton,"Send",#selector(sendText),310,15,30,30,"arrow.up")
@@ -167,10 +235,18 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
             let rc=RegisterEventHotKey(UInt32(keyCodes[n]),UInt32(controlKey|optionKey),EventHotKeyID(signature:0x4D4F4F54,id:UInt32(i+1)),GetApplicationEventTarget(),0,&h)
             if rc != noErr {show("Shortcut in use. Choose another in Customize.")}else{keys.append(h)}
         }
+        panel.toggleInput={ [weak self] in
+            guard let self else {return}
+            if self.listening { self.typeInstead() } else { self.toggle() }
+        }
         mic.toolTip="Microphone   "+keyNames[bindings[0]];stopButton.toolTip="Stop   "+keyNames[bindings[1]]
     }
     func hot(_ n:Int){if n==1 {toggle()} else if n==2 {stop()} else if (3...5).contains(n){shortcut(buttons[n-3])}}
-    @objc func closeApp(){hidePopover();panel.orderOut(nil);NSApp.terminate(nil)}
+    @objc func closeApp(){
+        hidePopover();panel.orderOut(nil)
+        endMic(silent:true);stopTask()
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.08) { NSApp.terminate(nil) }
+    }
     @objc func shortcut(_ sender:NSButton){
         hidePopover();panel.resignKey()
         let t=actions[sender.tag]
@@ -213,7 +289,7 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
     let settingsButton=Glyph(),actionsButton=Glyph(),keyboard=Glyph(),expand=Glyph(),sendButton=Glyph()
     let field=NSBox(),caption=NSTextField(wrappingLabelWithString:"")
     let pop=VoicePanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-    var menuKind="",pending="",lastHeard="",response="",typing=true
+    var menuKind="",pending="",reviewID="",lastHeard="",response="",typing=true
     var rawState="Starting"
     func hidePopover(){if pop.isVisible {panel.removeChildWindow(pop);pop.orderOut(nil)};menuKind=""}
     func present(_ kind:String,from button:Glyph,content:NSView){
@@ -263,7 +339,7 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
     }
     @objc func openWoof() { NSWorkspace.shared.open(URL(string:"https://underdog.ai")!) }
     func updateCredit(_ playing: Bool) {
-        let usesWoof = ["Juno","Mira"].contains(voice.titleOfSelectedItem ?? "")
+        let usesWoof = woofVoices.contains(voice.titleOfSelectedItem ?? "")
         if playing && usesWoof {
             guard creditPanel == nil else { return }
             let frame = NSRect(x:panel.frame.midX-100, y:panel.frame.minY-33, width:200, height:28)
@@ -290,18 +366,27 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
     }
     @objc func preferences(){
         let extra:CGFloat = voice.itemTitles.contains("Juno") ? 27 : 0
-        let v=NSView(frame:NSRect(x:0,y:0,width:248,height:211+extra))
+        let v=NSView(frame:NSRect(x:0,y:0,width:248,height:248+extra))
         for (title,control,y) in [("Provider",provider,130),("Voice",voice,90)]{
             let label=NSTextField(labelWithString:title);label.font = .systemFont(ofSize:13,weight:.medium)
-            label.frame=NSRect(x:16,y:CGFloat(y)+43+extra,width:77,height:18);v.addSubview(label)
-            control.removeFromSuperview();control.frame=NSRect(x:94,y:CGFloat(y)+37+extra,width:142,height:30)
+            label.frame=NSRect(x:16,y:CGFloat(y)+80+extra,width:77,height:18);v.addSubview(label)
+            control.removeFromSuperview();control.frame=NSRect(x:94,y:CGFloat(y)+74+extra,width:142,height:30)
             control.setAccessibilityLabel(title);v.addSubview(control)
         }
         if extra > 0 {
             let link = voiceCredit()
-            link.frame = NSRect(x:12,y:125,width:224,height:24)
+            link.frame = NSRect(x:10,y:162,width:192,height:24)
+            let sample=menuButton("Preview voice",#selector(previewVoice))
+            sample.frame=NSRect(x:205,y:161,width:28,height:28)
+            sample.glyph="speaker.wave.2.fill";sample.size=12
+            sample.toolTip="Preview selected voice"
+            v.addSubview(sample)
             v.addSubview(link)
         }
+        let sounds=menuButton("",#selector(toggleSounds(_:)))
+        sounds.cue=nil
+        updateSoundLabel(sounds)
+        sounds.frame=NSRect(x:12,y:121,width:224,height:30);v.addSubview(sounds)
         let access=menuButton("Permissions…",#selector(permissions))
         access.frame=NSRect(x:12,y:84,width:224,height:30);v.addSubview(access)
         let edit=menuButton("Customize shortcuts",#selector(customize))
@@ -310,15 +395,29 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
         test.frame=NSRect(x:12,y:10,width:224,height:30);v.addSubview(test)
         present("settings",from:settingsButton,content:v)
     }
+    func updateSoundLabel(_ button:Glyph){
+        button.title=InteractionSounds.shared.enabled ? "Button sounds · On" : "Button sounds · Off"
+        button.setAccessibilityLabel(button.title)
+        button.needsDisplay=true
+    }
+    @objc func toggleSounds(_ sender:Glyph){
+        InteractionSounds.shared.enabled.toggle()
+        updateSoundLabel(sender)
+        InteractionSounds.shared.play(.tap)
+    }
     @objc func quickActions(){
-        let v=NSView(frame:NSRect(x:0,y:0,width:220,height:236))
+        let v=NSView(frame:NSRect(x:0,y:0,width:220,height:272))
         let watch=menuButton(watching ? "Stop watching" : "Watch my screen",#selector(watchScreen))
         watch.toolTip="Follow the front window locally until stopped. No frames are saved."
-        watch.frame=NSRect(x:10,y:196,width:200,height:30);v.addSubview(watch)
+        watch.frame=NSRect(x:10,y:232,width:200,height:30);v.addSubview(watch)
         let draw=menuButton(overlay.isDrawing ? "Done" : "Draw",#selector(drawNow))
-        draw.frame=NSRect(x:10,y:160,width:96,height:30);v.addSubview(draw)
+        draw.frame=NSRect(x:10,y:196,width:96,height:30);v.addSubview(draw)
         let erase=menuButton("Clear marks",#selector(eraseNow))
-        erase.frame=NSRect(x:114,y:160,width:96,height:30);v.addSubview(erase)
+        erase.frame=NSRect(x:114,y:196,width:96,height:30);v.addSubview(erase)
+        let pause=menuButton("Pause task",#selector(pausePlan))
+        pause.frame=NSRect(x:10,y:160,width:96,height:30);v.addSubview(pause)
+        let resume=menuButton("Resume task",#selector(resumePlan))
+        resume.frame=NSRect(x:114,y:160,width:96,height:30);v.addSubview(resume)
         for i in 0..<3 {
             let b=buttons[i];b.removeFromSuperview()
             b.frame=NSRect(x:10,y:119-36*i,width:200,height:30);v.addSubview(b)
@@ -327,6 +426,8 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
         edit.frame=NSRect(x:10,y:9,width:200,height:29);v.addSubview(edit)
         present("actions",from:actionsButton,content:v)
     }
+    @objc func pausePlan(){hidePopover();panel.resignKey();send(["op":"send","text":"Pause task"])}
+    @objc func resumePlan(){hidePopover();panel.resignKey();send(["op":"send","text":"Resume task"])}
     @objc func watchScreen(){
         hidePopover()
         panel.resignKey()
@@ -340,11 +441,32 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
         hidePopover()
         overlay.handle(["kind":"clear"])
     }
+    @objc func previewVoice(){
+        guard pending.isEmpty, ["Listening","Ready"].contains(rawState) else {return}
+        hidePopover();send(["op":"send","text":"Preview my voice"])
+    }
+    @objc func followUp(_ sender: NSButton){
+        guard pending.isEmpty, suggestions.indices.contains(sender.tag),
+              ["Listening","Ready"].contains(rawState) else {return}
+        let command=suggestions[sender.tag]
+        hidePopover();panel.resignKey()
+        send(["op":"send","text":command])
+    }
     @objc func showDetails(){
         let full=pending.isEmpty ? [lastHeard,response].filter{!$0.isEmpty}.joined(separator:"\n\n") : pending
         let h=min(260,max(58,(full as NSString).boundingRect(with:NSSize(width:264,height:6000),options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:NSFont.systemFont(ofSize:14)]).height+12))
-        let v=NSView(frame:NSRect(x:0,y:0,width:306,height:h+28))
-        let scroll=NSScrollView(frame:NSRect(x:12,y:14,width:282,height:h))
+        let actions=pending.isEmpty && ["Ready","Listening"].contains(rawState)
+            ? NextSteps.options(heard:lastHeard,answer:response,watching:watching) : []
+        suggestions=actions.map{$0.command}
+        let space:CGFloat=actions.isEmpty ? 0 : 38
+        let v=NSView(frame:NSRect(x:0,y:0,width:306,height:h+28+space))
+        for (i,a) in actions.enumerated(){
+            let button=menuButton(a.title,#selector(followUp(_:)))
+            button.tag=i
+            button.frame=NSRect(x:12+CGFloat(i)*145,y:10,width:actions.count==1 ? 282 : 137,height:30)
+            v.addSubview(button)
+        }
+        let scroll=NSScrollView(frame:NSRect(x:12,y:14+space,width:282,height:h))
         scroll.drawsBackground=false;scroll.hasVerticalScroller=true;scroll.autohidesScrollers=true
         let text=NSTextView(frame:NSRect(x:0,y:0,width:268,height:h))
         text.isEditable=false;text.isSelectable=true;text.drawsBackground=false;text.font = .systemFont(ofSize:14)
@@ -374,7 +496,7 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
         caption.preferredMaxLayoutWidth=w
         // Keep the full answer in the disclosure popover.
         var snippet=value
-        if !review && hasAnswer, let end=value.range(of:". ")?.lowerBound {
+        if !review && hasAnswer && !value.hasPrefix("Step "), let end=value.range(of:". ")?.lowerBound {
             let first=String(value[...end])
             if (first as NSString).size(withAttributes:[.font:caption.font!]).width<=w {snippet=first}
         }
@@ -386,8 +508,10 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
         let phase=["Preparing voice":"Preparing voice","Reading labels":"Reading labels","Acting":"Working","Visual search":"Working"]
         watchIndicator.isHidden = !watching
         state.frame.size.width=watching ? 107 : 136
-        state.stringValue=phase[rawState] ?? rawState
-        state.toolTip=rawState
+        let label=phase[rawState] ?? rawState
+        let indicator=cameraID != nil ? "Camera" : triggerState.capitalized
+        state.stringValue=indicator.isEmpty ? label : (["Ready","Listening"].contains(rawState) ? indicator+" on" : indicator+" · "+label)
+        state.toolTip=state.stringValue
     }
     func show(_ text:String) {
         response=text
@@ -396,10 +520,13 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
     }
     func startWorker(){
         let dir=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/MootVoice")
+        var env = ProcessInfo.processInfo.environment
+        env["MOOT_WOOF_BUNDLE"] = woofBundle?.path
+        worker.environment = env
         worker.executableURL=dir.appendingPathComponent("venv/bin/python")
         worker.arguments=["-Esu",dir.appendingPathComponent("engine.py").path]
         worker.standardInput=input;worker.standardOutput=output;worker.standardError=FileHandle.nullDevice
-        worker.terminationHandler={ _ in DispatchQueue.main.async {self.watching=false;self.updateCredit(false);self.overlay.handle(["kind":"finish"]);self.rawState="Offline";self.show("Voice service stopped. Reopen Moot.");self.endMic()} }
+        worker.terminationHandler={ _ in DispatchQueue.main.async {self.stopCamera();self.watching=false;self.updateCredit(false);self.overlay.handle(["kind":"finish"]);self.rawState="Offline";self.show("Voice service stopped. Reopen Moot.");self.endMic()} }
         do {try worker.run()} catch {show(error.localizedDescription);return}
         options()
         DispatchQueue.global().async {
@@ -419,6 +546,7 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
     }
     func receive(_ event:[String:Any]){
         if audio.receive(event) {return}
+        sensors(event)
         if let watching=event["watching"] as? Bool {self.watching=watching}
         if let mark=event["overlay"] as? [String:Any] {overlay.handle(mark)}
         if let s=event["state"] as? String {rawState=s;updateCredit(s=="Speaking")}
@@ -431,7 +559,11 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
             response=a
             if !a.isEmpty {typing=false}
         }
-        if let p=event["pending"] as? String {pending=p}
+        if let p=event["pending"] as? String {
+            pending=p
+            reviewID=event["reviewID"] as? String ?? ""
+            runAction.isEnabled = !reviewID.isEmpty
+        }
         if event["heard"] as? String == "Stopped" || (event["heard"] as? String == "" && response.isEmpty) {
             lastHeard="";typing = !listening
         }
@@ -452,10 +584,21 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
     }
     @objc func sendText(){
         let t=prompt.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
-        if !t.isEmpty { prompt.stringValue="";panel.resignKey();send(["op":"send","text":t]) }
+        if !t.isEmpty && worker.isRunning {
+            let token = typingReviewID ?? ""
+            typingReviewID = nil
+            InteractionSounds.shared.play(.send);prompt.stringValue="";panel.resignKey()
+            send(["op":"send","text":t,"reviewID":token])
+        }
     }
-    @objc func confirm(){hidePopover();panel.resignKey();send(["op":"send","text":"confirm"])}
-    @objc func stop(){hidePopover();overlay.handle(["kind":"finish"]);send(["op":"stop"])}
+    @objc func confirm(){
+        guard !reviewID.isEmpty else { return }
+        hidePopover();panel.resignKey()
+        runAction.isEnabled=false
+        send(["op":"approve","reviewID":reviewID])
+    }
+    @objc func stop(){InteractionSounds.shared.play(.stop);stopTask()}
+    func stopTask(){stopCamera();hidePopover();overlay.handle(["kind":"finish"]);send(["op":"stop"])}
     @objc func clear(){send(["op":"clear"])}
     @objc func check(){
         hidePopover()
@@ -464,6 +607,7 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
     }
     @objc func toggle(){
         if listening {endMic();typing=true;drawRow();return}
+        guard worker.isRunning else {show("Voice service stopped. Reopen Moot.");return}
         token+=1;let id=token
         AVCaptureDevice.requestAccess(for:.audio){ ok in DispatchQueue.main.async {
             guard id==self.token else{return}
@@ -473,20 +617,23 @@ final class Voice:NSObject,NSApplicationDelegate,NSWindowDelegate{
     }
     func beginMic(){
         guard !listening else{return}
+        guard worker.isRunning else { show("Voice service stopped. Reopen Moot.");return }
         do {try audio.start { [weak self] message in self?.send(message) };listening=true;mic.title="Mic off";mic.fill=accent;mic.glyph="waveform";mic.setAccessibilityLabel("Mic off")
             typing=false;lastHeard="";response="";drawRow()
             send(["op":"mic","on":true,"duplex":audio.duplex]);panel.resignKey()
+            InteractionSounds.shared.play(.listening)
         } catch {show(error.localizedDescription)}
     }
-    func endMic(){
+    func endMic(silent:Bool=false){
         token+=1
         guard listening else{return}
-        audio.stop();listening=false;mic.title="Listen";mic.fill=accent;mic.glyph="mic.fill";mic.setAccessibilityLabel("Listen")
+        stopCamera();audio.stop();listening=false;mic.title="Listen";mic.fill=accent;mic.glyph="mic.fill";mic.setAccessibilityLabel("Listen")
         send(["op":"mic","on":false])
+        if !silent {InteractionSounds.shared.play(.muted)}
     }
     func windowWillClose(_ notification:Notification){if notification.object as? NSWindow === panel {NSApp.terminate(nil)}}
     func applicationWillTerminate(_ notification:Notification){
-        endMic();stop();queue.sync {try? input.fileHandleForWriting.close()}
+        endMic(silent:true);stopTask();queue.sync {try? input.fileHandleForWriting.close()}
     }
 }
 signal(SIGPIPE,SIG_IGN)
