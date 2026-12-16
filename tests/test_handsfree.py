@@ -35,6 +35,118 @@ class HandsFreeTests(unittest.IsolatedAsyncioTestCase):
         if self.a.current:
             await self.a.current
 
+    async def test_conversational_leadin_uses_app_path_not_a_proposed_click(self):
+        for spoken, name in [
+            ('Okay, show Google Chrome.', 'Google Chrome'),
+            ('OK. Please show the Chrome browser.', 'Chrome browser'),
+            ('Hey Moot, okay, could you show Safari?', 'Safari'),
+            ('All right, show Notes.', 'Notes'),
+            ('Ok, show me Google Chrome.', 'Google Chrome'),
+            ('Show me the Google Chrome app.', 'Google Chrome'),
+            ('Alright, show me the App Store, please.', 'App Store'),
+            ('Okay, show Chrome for me.', 'Chrome'),
+        ]:
+            self.actions.clear()
+            await self.hear(spoken)
+            self.assertEqual(self.actions, [('show '+name, False)], spoken)
+            self.assertIsNone(self.a.pending)
+        self.provider.assert_not_called()
+
+    async def test_reported_app_request_is_not_a_fresh_click(self):
+        await self.hear('How does that even answer my question? I said open Google Chrome and you said several windows are open. What the fuck?')
+        self.provider.assert_not_awaited()
+        self.assertFalse(self.actions)
+        self.assertIsNone(self.a.pending)
+        reply=self.speech.await_args.args[0]
+        self.assertIn('open Google Chrome', reply)
+        self.assertIn('window', reply)
+        self.assertNotIn('several', reply)
+        self.assertIsNone(self.a.receipt)
+        self.assertFalse(self.a.memory.request)
+
+    async def test_complaint_clears_previous_window_and_pending_review(self):
+        self.a.auto=False
+        await self.hear('Minimize ChatGPT.')
+        self.assertTrue(self.a.subject and self.a.pending)
+        await self.hear('I said, “open Google Chrome,” and you said several windows were open.')
+        self.assertIn('open Google Chrome',self.speech.await_args.args[0])
+        self.assertIsNone(self.a.subject)
+        self.assertIsNone(self.a.pending)
+        await self.hear('Confirm.')
+        await self.hear('Retry.')
+        self.assertFalse(self.actions)
+        self.provider.assert_not_awaited()
+
+    async def test_quotes_reports_and_negation_do_not_offer_or_replay_actions(self):
+        for words in ('I said open Google Chrome.', 'I said, “Open Google Chrome.”',
+                      'I asked you to launch Safari.', 'I told you to show Notes.',
+                      'They said open Safari.', '“Okay, show Google Chrome.”',
+                      'If I say open Chrome, what happens?', 'I asked to launch Safari.',
+                      'Do not open Chrome.', 'Okay, don’t show Chrome.',
+                      'Can you not launch Chrome?', 'I told you not to open Notes.',
+                      'I don’t want you to open Chrome.', 'Quote open Chrome unquote.',
+                      'I never said open Google Chrome.', 'I said not to open Notes.'):
+            with self.subTest(words):
+                await self.hear(words)
+                self.assertIsNone(self.a.pending)
+                self.assertFalse(self.a.memory.request)
+                self.assertFalse(self.actions or self.targets)
+        self.provider.assert_not_awaited()
+
+    async def test_dictation_and_draft_keep_reported_words(self):
+        body='I said open Google Chrome and you said several windows are open.'
+        await self.hear('Please type '+body)
+        self.assertEqual(self.a.pending[0], 'type '+body)
+        for verb in ('Create','Save','Write'):
+            await self.hear(verb+' a draft saying '+body)
+            self.assertEqual(self.a.pending[0].label.splitlines()[-1], body)
+        self.assertFalse(self.actions)
+        self.provider.assert_not_awaited()
+
+    async def test_show_me_still_reads_the_screen_and_tracks_changes(self):
+        self.a.screen.live=True
+        with patch.object(self.a.screen, 'request', new_callable=AsyncMock,
+                          return_value={'answer':'Visible text.'}) as observe:
+            await self.hear('Show me the screen.')
+            observe.assert_awaited_once_with('read')
+            await self.hear('Show me what changed.')
+            observe.assert_awaited_with('find',target='that',kind='point')
+            await self.hear('Show me where Search is.')
+            observe.assert_awaited_with('find',target='Search',kind='point')
+        self.assertEqual(self.actions,[({'op':'locate','label':'Search','kind':'point'},'control')])
+        self.provider.assert_not_awaited()
+
+    async def test_unsafe_or_ambiguous_leadins_never_offer_a_click(self):
+        for words in ('Okay, click Pay.', 'OK, confirm.', 'Okay, close System Settings.',
+                      'Okay, press Send.', 'Okay, open the Help link.',
+                      'Okay, show it.', 'Okay, launch sequence 3.',
+                      'Okay, open Safari and hide Finder.', 'Okay, open Safari if ready.',
+                      'Okay, show Chrome. Click Send.', 'Okay, show the Pay button.',
+                      'Launch Safari then click Send.', 'Launch it.', 'Launch Pay.'):
+            with self.subTest(words):
+                await self.hear(words)
+                self.assertFalse(self.actions or self.targets)
+                self.assertIsNone(self.a.pending)
+        self.provider.assert_not_awaited()
+
+    async def test_app_leadin_review_and_launch(self):
+        await self.hear('Okay, launch Chrome.')
+        await self.hear('Launch Safari.')
+        self.assertEqual(self.actions,[('open Chrome',False),('open Safari',False)])
+        self.a.auto=False
+        await self.hear('OK, show Google Chrome.')
+        self.assertTrue(self.a.pending)
+        self.assertEqual(self.a.pending[0],'show Google Chrome')
+        self.provider.assert_not_awaited()
+
+    def test_conversational_leadin_is_not_authority(self):
+        for text in ('Okay, confirm', 'OK, click Pay', 'Okay, close System Settings',
+                     'Okay, open Safari and hide Finder','Okay, open Safari when ready',
+                     'Okay, then open Safari','Okay, do not show Chrome', 'Okay, show Chrome and then send it'):
+            self.assertEqual(engine.request_text(text),text)
+        self.assertEqual(engine.request_text('Type Okay, show Google Chrome.'),
+                         'Type Okay, show Google Chrome.')
+
     async def test_named_app_commands(self):
         for words in ('Can you minimize the open Chat GPT app?',
                       'Minimize the OpenChat GPT app.',

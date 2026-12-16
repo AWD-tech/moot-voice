@@ -5,10 +5,27 @@ import re
 _PREFIX = re.compile(
     r"^(?:(?:(?:hey )?moot|please|can you|could you|would you|will you|"
     r"would you mind|i want you to|i need you to|go ahead and|now|and then|and|then)[, ]+)+", re.I)
+_ACK = re.compile(r"^(?:ok(?:ay)?|all ?right|alright)[ ,.!]+", re.I)
+_LITERAL = re.compile(r'^(?:type |(?:save|write|create) (?:a |my )?(?:text )?draft )', re.I)
+_APP_NAME = re.compile(r"[\w][\w .&+’'#()\-]{0,79}")
+_CLAUSE = re.compile(
+    r"\b(?:and|then|also|but|except|instead|not|never|don['’]t|unless|if|when|after|before|or)\b|[.!?]\s", re.I)
 _WINDOW = re.compile(
-    r'(minimi[sz]e|hide|restore|unminimi[sz]e|bring back|bring|open|switch to|show|focus)'
+    r'(minimi[sz]e|hide|restore|unminimi[sz]e|bring back|bring|open|launch|switch to|show|focus)'
     r'(?: +(.+))?', re.I)
 _CHATGPT = r'chat[ .-]*g[ .-]*p[ .-]*t'
+
+
+def _named_app(name):
+    """Only expand new conversational forms for one explicit, ordinary app name."""
+    from steps import _sensitive
+    return (name and _APP_NAME.fullmatch(name) and not _sensitive(name) and not _CLAUSE.search(name)
+            and not re.search(
+                r'^(?:app|application|current|active|the|my|a)$|'
+                r'\b(?:it|this|that|me|windows?|apps|'
+                r'where|what|when|how|why|which|screen|display|desktop|cursor|'
+                r'button|field|tab|switch|checkbox|control|link|menu|sequence|'
+                r'click|tap|press|type|scroll|drag|launch|hide|minimi[sz]e|show|open|focus|restore)\b', name, re.I))
 
 
 def request_text(text):
@@ -17,10 +34,18 @@ def request_text(text):
     if re.fullmatch(r'(?:what about (?:right )?|and )?now[ .?!]*',text.strip(),re.I):
         return 'what about now'
     value = _PREFIX.sub('', text.strip())
-    if re.match(r'^(?:type |(?:save|write|create) (?:a |my )?(?:text )?draft )',value,re.I):
+    if _LITERAL.match(value):
         return value
     value = value.rstrip(' .?!')
     value = re.sub(r'(?:,? (?:please|for me|right now|now))+$', '', value, flags=re.I)
+    # Conversational lead-ins are common in dictation. Limit normalization
+    # to a single app request. Don't turn agreement into confirmation.
+    if match := _ACK.match(value):
+        rest = value[match.end():]
+        candidate = _PREFIX.sub('',rest)
+        command = window_command(candidate)
+        if command and _named_app(command[1]) and not _CLAUSE.search(rest):
+            value = candidate
     # Whisper sometimes joins the verb to the app name.
     return re.sub(r'^open(?=' + _CHATGPT + r'\b)', 'open ', value, flags=re.I)
 
@@ -53,6 +78,11 @@ def window_command(text):
     if not match:
         return
     verb, target = match[1].lower().replace('minimise', 'minimize'), match[2] or ''
+    if verb == 'launch' or (verb == 'show' and re.match(r'me(?: |$)', target, re.I)):
+        name = app_name(target[3:] if verb == 'show' else target)
+        if _named_app(name):
+            return ('open' if verb == 'launch' else 'show'), name
+        return
     if verb == 'bring':
         if not target.lower().endswith(' back'):
             return
@@ -67,10 +97,8 @@ def window_command(text):
             r'(?:(?:the|my) )?(?:(?:current|active|focused|front|open|this) )?'
             r'(?:window|app|application)|this', target, re.I)):
         return verb, ''
-    if verb == 'show' and target.lower().startswith('me '):
-        return
     name = app_name(target)
-    if name and re.fullmatch(r"[\w][\w .&+’'#()\-]{0,79}", name):
+    if _APP_NAME.fullmatch(name):
         return verb, name
 
 
@@ -129,3 +157,28 @@ def requested_window_change(text):
         target = app_name(value)
         if target:
             return 'close', target
+
+
+def app_request_feedback(text):
+    """Handle non-commands locally so a provider can't turn a report into a click."""
+    if _LITERAL.match(text) or re.match(r'^(?:draft|say|note|use|run|write|save|create)\b', text, re.I):
+        return
+    if not re.search(r'\b(?:open|show|launch|focus|switch to|hide|restore|bring|(?:un)?minimi[sz]e|'
+                     r'close|click|press|tap|confirm|approve|send|pay)\b', text, re.I):
+        return
+    # A direct, single app request has already lost its acknowledgment.
+    ack = _ACK.match(text)
+    rest = _PREFIX.sub('', text[ack.end():]) if ack else text
+    if re.match(r"""^(?:["'“‘]|(?:i )?(?:do not|did not|don['’]?t|didn['’]?t|never|not|quote)\b)""", rest, re.I):
+        return 'I haven’t taken any action.'
+    if not re.search(r'\b(?:said|(?:asked|told)(?: you)?(?: not)? to|(?:when|if|did) i say)\b', text, re.I):
+        if ack:
+            return 'Please say one command directly and name its target.'
+        return
+    complaint = re.search(
+        r'\bi (?:said|asked you to|told you to)[, :]+["“]?(open|show|launch|switch to) '
+        r"""([\w][\w .&+'’#()\-]{0,62}?)[,.”" ]+(?:and|but) you (?:said|told|asked)\b""", text, re.I)
+    if (complaint and _named_app(complaint[2])
+            and re.search(r'\bwindows?\b', text[complaint.end():], re.I)):
+        return f'Sorry, I misunderstood. You asked me to {complaint[1].lower()} {complaint[2]}. No window choice needed.'
+    return 'I haven’t taken any action.'

@@ -298,10 +298,30 @@ class _Mac:
         matches=self.q.running_apps(target)
         return len(matches)==1 and matches[0].processIdentifier()==owner.processIdentifier()
 
+    def _changed_key(self, target, owners):
+        if len(owners) > 1:
+            raise _Halt('More than one app matches '+target+'.')
+        # A saved name must not fall through to another app's alias if
+        # the original process quit. Check both names before accepting a PID.
+        names = {app_names.key(target)}
+        pid = None
+        if owners:
+            names.add(app_names.key(owners[0].localizedName()))
+            pid = owners[0].processIdentifier()
+        match = None
+        for key, (pin, _, _, _) in self.changed.items():
+            if key in names and pin[0] != pid:
+                raise _Halt('The original app changed.')
+            if pin[0] == pid:
+                match = key
+        return match
+
     def _switch(self, verb, target):
         q = self.q
-        if app_names.key(target) in self.changed:
-            return self._restore(target)
+        if self.changed:
+            key = self._changed_key(target, q.running_apps(target))
+            if key is not None:
+                return self._restore_key(key)
         def current():
             item = self._front()
             if item:
@@ -346,7 +366,10 @@ class _Mac:
         self.pin = None
 
     def _restore(self, target):
-        key = self.last_changed if target == 'window' else app_names.key(target)
+        key = self.last_changed if target == 'window' else self._changed_key(target, self.q.running_apps(target))
+        return self._restore_key(key)
+
+    def _restore_key(self, key):
         if key not in self.changed:
             raise _Halt('That window was not changed in this sequence.')
         pin, reference, token, verb = self.changed[key]
@@ -369,7 +392,7 @@ class _Mac:
         # one running app, never launch a missing app in order to hide it.
         q = self.q
         owners = q.running_apps(target)
-        if len(owners) != 1 or app_names.key(target) in self.changed:
+        if len(owners) != 1 or self._changed_key(target, owners) is not None:
             raise _Halt('Name a different running app.')
         owner = owners[0]
         pid = owner.processIdentifier()

@@ -6,6 +6,7 @@ from types import SimpleNamespace as Obj
 import unittest
 from unittest.mock import patch
 
+import app_names
 import menu_actions
 import sequences
 import steps
@@ -32,7 +33,8 @@ class _Window:
 class _App:
     hidden = False
 
-    def __init__(self, name):
+    def __init__(self, name, pid):
+        self.pid = pid
         self.name = name
         self.FocusedWindow = _Window()
         self.Windows = [self.FocusedWindow]
@@ -41,6 +43,9 @@ class _App:
 
     def localizedName(self):
         return self.name
+
+    def processIdentifier(self):
+        return self.pid
 
     def isHidden(self):
         return self.hidden
@@ -112,11 +117,14 @@ class _Desktop:
     def front(self):
         return self.pid
 
+    def running_apps(self, name):
+        return app_names.matches(name, self.apps.values(), lambda app: [app.localizedName()])
+
     def perform(self, command, stop):
         assert command.startswith('switch to ') and not stop.is_set()
         name = command.removeprefix('switch to ')
         self.pid = sequences.APPS.index(name) + 1
-        app = self.apps.setdefault(self.pid, _App(name))
+        app = self.apps.setdefault(self.pid, _App(name, self.pid))
         actions = set(sequences.MENUS.get(name, ()))
         if name in sequences.SCROLL:
             actions.add('copy')

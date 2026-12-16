@@ -4,7 +4,8 @@ from pathlib import Path
 from collections import defaultdict,deque
 import httpx, steps, grounding, handoff, voice_profiles, triggers, navigation
 from sight import Sight, screen_intent, launch_helper
-from window_commands import request_text, window_command, app_question, requested_window_change, names_settings_close, incomplete_close
+from window_commands import (request_text, window_command, app_question, requested_window_change,
+                             names_settings_close, incomplete_close, app_request_feedback)
 import menu_actions, sequence_voice, voice_tools
 import plan_session, control_dialog, task_board, secrets, key_actions, diagram
 import settings_pages, link_actions
@@ -874,8 +875,15 @@ class Assistant:
                 t=value
                 simple=request_text(t)
                 emit(heard=t)
-            else:
-                self.memory.remember(t,simple)
+            if feedback:=app_request_feedback(simple):
+                self.memory.clear()
+                self.navigation.clear()
+                self.drop_control()
+                self.subject=self.receipt=None
+                self.hist[name].clear()
+                await self.tell(feedback)
+                return
+            if not recall:self.memory.remember(t,simple)
             if incomplete_close(simple):
                 await self.tell('Which window should I close?')
                 return
@@ -980,7 +988,7 @@ class Assistant:
                 await self.context_answer(simple,command)
                 return
             if await self.context_answer(simple):return
-            if command:simple=' '.join(command)
+            # Keep "show me" intact for screen observations and local questions.
             try:screen=await self.screen.command(simple)
             except asyncio.CancelledError:
                 emit(watching=self.screen.live)
@@ -1002,6 +1010,10 @@ class Assistant:
                 if self.stop.is_set():return
                 emit(answer=answer)
                 await self.read(answer[:520])
+                return
+            if command:simple=' '.join(command)
+            elif re.match(r'^(?:launch|open|show|focus|switch to)\b',simple,re.I):
+                await self.tell('Which app should I bring forward?')
                 return
             if allowed(simple) and self.auto and not self.spoken_overlap and safe_direct(simple):
                 self.controlling=True

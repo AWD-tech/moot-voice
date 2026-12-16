@@ -102,6 +102,72 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(mac.pin,(41,41,'chat'))
         self.assertFalse(mac.changed)
 
+    def _chrome_desktop(self):
+        q = self._desktop()
+        q.owners[41].localizedName.return_value = 'Google Chrome'
+        q.windows[41] = ['chrome']
+        def labels(owner):
+            name = owner.localizedName()
+            return [name,'Chrome','Chrome browser'] if name == 'Google Chrome' else [name]
+        q.running_apps.side_effect = lambda name:steps.app_names.matches(name,q.owners.values(),labels)
+        q.perform.side_effect = None
+        q.perform.return_value = 'Unexpected switch.'
+        return q
+
+    def test_browser_alias_restores_the_saved_window(self):
+        for action in ('restore','show','focus','open','switch to'):
+            with self.subTest(action=action):
+                q = self._chrome_desktop()
+                plan = steps.plan('Minimize Chrome then hide Notes then '+action+' Chrome browser')
+                with patch.dict('sys.modules',quick=q):
+                    result = steps.execute(plan,lambda:False,lambda _:None)
+                self.assertEqual(result,'Verified all 3 steps.')
+                self.assertEqual(q.trace,[('minimize','chrome'),('hide','notes'),('restore','chrome')])
+                self.assertEqual(q.front_pid,41)
+                q.perform.assert_not_called()
+
+    def test_alias_cannot_reactivate_an_app_to_change_it_again(self):
+        q = self._chrome_desktop()
+        mac = steps._Mac(q,lambda:False)
+        mac.do(0,'hide','window')
+        with self.assertRaises(steps._Halt):
+            mac.do(1,'minimize','Chrome browser')
+        q.owners[41].activateWithOptions_.assert_not_called()
+        self.assertEqual(q.trace,[('hide','chrome')])
+
+    def test_quit_app_cannot_redirect_its_saved_name_to_an_alias(self):
+        for action in ('restore','show'):
+            with self.subTest(action=action):
+                q = self._chrome_desktop()
+                q.owners[42].localizedName.return_value = 'Chrome'
+                q.windows[42] = ['other']
+                q.front_pid = 42
+                mac = steps._Mac(q,lambda:False)
+                mac.do(0,'hide','Chrome')
+                mac.do(1,'hide','Google Chrome')
+                del q.owners[42]
+                with self.assertRaisesRegex(steps._Halt,'original app changed'):
+                    mac.do(2,action,'Chrome')
+                self.assertEqual(q.trace,[('hide','other'),('hide','chrome')])
+                q.perform.assert_not_called()
+
+    def test_changed_app_requires_a_unique_matching_process(self):
+        for name in ('Google Chrome','Chrome browser'):
+            for action in ('restore','show','minimize'):
+                for pids in ((42,),(41,42)):
+                    with self.subTest(name=name,action=action,pids=pids):
+                        q = self._chrome_desktop()
+                        mac = steps._Mac(q,lambda:False)
+                        mac.do(0,'hide','window')
+                        q.owners[42].localizedName.return_value = 'Google Chrome'
+                        q.running_apps.side_effect = lambda _: [q.owners[pid] for pid in pids]
+                        with self.assertRaises(steps._Halt):
+                            mac.do(1,action,name)
+                        self.assertEqual(q.trace,[('hide','chrome')])
+                        q.perform.assert_not_called()
+                        for owner in q.owners.values():
+                            owner.activateWithOptions_.assert_not_called()
+
     def test_restore_rejects_missing_or_replaced_windows(self):
         for replacements in ([], ['replacement'], ['other','chat']):
             q = self._desktop()

@@ -381,10 +381,109 @@ def choose_window(app, verb):
         return windows[0]
 
 
+def visible_focus(owner,app,pid,expected=None):
+    """Bracket the live AX reads with a foreground check on the same process."""
+    if pid<=0 or front()!=pid:return False
+    focused=attr(app,'FocusedWindow')
+    return (focused is not None and (expected is None or focused==expected)
+            and attr(focused,'Subrole')=='AXStandardWindow'
+            and attr(focused,'Minimized')==False
+            and focused in (attr(app,'Windows') or [])
+            and attr(app,'FocusedWindow')==focused and front()==pid
+            and owner.processIdentifier()==pid and not owner.isTerminated() and not owner.isHidden())
+
+
+def wait_for_focus(owner,app,pid,stop,expected=None,origin=None):
+    name=str(owner.localizedName())
+    for _ in range(45):
+        if stop.is_set():return 'Stopped.'
+        if owner.isTerminated():break
+        if visible_focus(owner,app,pid,expected):
+            if expected is not None and context(expected)[1:]!=origin:
+                return 'The window or document changed.'
+            if stop.is_set():return 'Stopped.'
+            return 'Restored.' if expected is not None else 'Focused '+name+'.'
+        time.sleep(.04)
+    if stop.is_set():return 'Stopped.'
+    return 'I couldn’t verify a visible window for '+name+'.'
+
+
+def open_installed(path,stop):
+    """A launch request can succeed before the app has a visible window."""
+    requested=os.path.realpath(path)
+    url=kit.NSURL.fileURLWithPath_(str(path))
+    workspace=kit.NSWorkspace.sharedWorkspace()
+    if stop.is_set():return 'Stopped.'
+    if not workspace.openURL_(url):return 'Could not open that app.'
+    for _ in range(55):
+        if stop.is_set():return 'Stopped.'
+        pid=front()
+        owner=kit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid) if pid>0 else None
+        bundle=owner.bundleURL() if owner else None
+        actual=bundle.path() if bundle and bundle.isFileURL() else None
+        if actual and os.path.realpath(actual)==requested and owner.processIdentifier()==pid:
+            app=ax.AXUIElementCreateApplication(pid)
+            ax.AXUIElementSetMessagingTimeout(app,.2)
+            name=str(owner.localizedName() or path.stem)
+            if visible_focus(owner,app,pid):
+                if stop.is_set():return 'Stopped.'
+                return 'Opened '+name+'.'
+        time.sleep(.05)
+    if stop.is_set():return 'Stopped.'
+    return 'I couldn’t verify that the requested app opened.'
+
+
 class WindowReference:
     """One short-lived AX reference, independent of the multi-step review target."""
     def __init__(self):
         self.saved=None
+        self.minimized_token=None
+
+    def show_app(self,owner,stop):
+        pid=owner.processIdentifier()
+        if pid<=0 or owner.isTerminated():return 'The app closed. Ask again.'
+        app=ax.AXUIElementCreateApplication(pid)
+        ax.AXUIElementSetMessagingTimeout(app,.2)
+        current=attr(app,'Windows')
+        if current is None:return 'I couldn’t verify the app’s windows.'
+        windows=[w for w in current if attr(w,'Subrole')=='AXStandardWindow']
+        # Activation alone can leave every window in the Dock, or none open.
+        if not current or (windows and all(attr(w,'Minimized')==True for w in windows)):
+            return self.show_minimized_app(owner,app,windows,stop)
+        if stop.is_set():return 'Stopped.'
+        if not owner.activateWithOptions_(kit.NSApplicationActivateIgnoringOtherApps):
+            return 'Could not switch apps.'
+        return wait_for_focus(owner,app,pid,stop)
+
+    def show_minimized_app(self,owner,app,windows,stop):
+        """An app request names no document. Prefer the exact window we put away."""
+        if stop.is_set():return 'Stopped.'
+        pid=owner.processIdentifier()
+        if owner.isTerminated():return 'The app closed. Ask again.'
+        name=str(owner.localizedName())
+        if self.saved:
+            token,stamp,previous,window=self.saved
+            if (token==self.minimized_token and time.monotonic()-stamp<=120
+                    and previous.processIdentifier()==pid):
+                if previous.isTerminated() or window not in windows:
+                    self.saved=self.minimized_token=None
+                    return 'The windows changed. Ask again.'
+                result=self.act({'verb':'restore','ref':token},stop)
+                if stop.is_set():return 'Stopped.'
+                return 'Focused '+name+'.' if result=='Restored.' else result
+        # Let macOS reopen this bundle and the app select its own window.
+        url=owner.bundleURL()
+        if not url or not url.isFileURL():return 'I couldn’t verify the app.'
+        workspace=kit.NSWorkspace.sharedWorkspace()
+        current=attr(app,'Windows')
+        if (current is None or len(current)!=len(windows)
+                or any(w not in current or attr(w,'Subrole')!='AXStandardWindow'
+                       or attr(w,'Minimized')!=True for w in windows)):
+            return 'The windows changed. Ask again.'
+        if owner.isTerminated() or owner.processIdentifier()!=pid:return 'The app closed. Ask again.'
+        if stop.is_set():return 'Stopped.'
+        if not workspace.openURL_(url):return 'I couldn’t reopen '+name+'.'
+        return wait_for_focus(owner,app,pid,stop)
 
     def identify(self,request=None):
         import uuid
@@ -434,7 +533,8 @@ class WindowReference:
         token,stamp,owner,window=self.saved
         if token!=action.get('ref') or time.monotonic()-stamp>120 or owner.isTerminated():return missing
         if not ready(False):return 'Allow Accessibility for Moot.'
-        app=ax.AXUIElementCreateApplication(owner.processIdentifier())
+        pid=owner.processIdentifier()
+        app=ax.AXUIElementCreateApplication(pid)
         ax.AXUIElementSetMessagingTimeout(app,.2)
         if not any(w==window for w in attr(app,'Windows') or []):return missing
         if stop.is_set():return 'Stopped.'
@@ -492,15 +592,22 @@ class WindowReference:
             else:return 'I couldn’t verify the change.'
         if minimized:
             if stop.is_set():return 'Stopped.'
-            return 'Minimized.' if attr(window,'Minimized')==True else 'I couldn’t verify the change.'
+            if attr(window,'Minimized')!=True:return 'I couldn’t verify the change.'
+            if stop.is_set():return 'Stopped.'
+            self.minimized_token=token
+            return 'Minimized.'
+        self.minimized_token=None
+        if context(window)[1:]!=self.origin:return 'The window or document changed.'
         if stop.is_set():return 'Stopped.'
         if owner.isHidden():
+            if stop.is_set():return 'Stopped.'
             owner.unhide()
             for _ in range(20):
                 if stop.is_set():return 'Stopped.'
                 if not owner.isHidden():break
                 time.sleep(.035)
             else:return 'I couldn’t verify that the app is visible.'
+        if stop.is_set():return 'Stopped.'
         if not owner.activateWithOptions_(kit.NSApplicationActivateIgnoringOtherApps):return 'I couldn’t focus it.'
         for _ in range(20):
             if stop.is_set():return 'Stopped.'
@@ -508,15 +615,11 @@ class WindowReference:
             time.sleep(.03)
         else:return 'I couldn’t verify focus.'
         if attr(app,'FocusedWindow')!=window:
+            if (window not in (attr(app,'Windows') or []) or context(window)[1:]!=self.origin
+                    or owner.isTerminated() or front()!=pid):return 'The window or document changed.'
             if stop.is_set():return 'Stopped.'
             ax.AXUIElementPerformAction(window,'AXRaise')
-        for _ in range(20):
-            if stop.is_set():return 'Stopped.'
-            if (front()==owner.processIdentifier() and attr(window,'Minimized')==False
-                    and attr(app,'FocusedWindow')==window):
-                return 'Restored.'
-            time.sleep(.035)
-        return 'I couldn’t verify that window is in front.'
+        return wait_for_focus(owner,app,pid,stop,window,self.origin)
 
 
 window_reference=WindowReference()
@@ -773,11 +876,17 @@ def perform(action,stop,check=False,visual=False):
     with objc.autorelease_pool():
         if not ready(check is True):
             return 'Allow Moot in System Settings → Privacy & Security → Accessibility, then try again.'
+        window_cmd=(re.fullmatch(r'(minimi[sz]e|hide|show|open|switch to|focus)\s+(.+)',action,re.I)
+                    if isinstance(action,str) else None)
         pid=front()
-        if pid<=0:return 'Focus the target app first.'
-        app=ax.AXUIElementCreateApplication(pid)
-        ax.AXUIElementSetMessagingTimeout(app,0.25)
-        win=attr(app,'FocusedWindow')
+        if pid>0:
+            app=ax.AXUIElementCreateApplication(pid)
+            ax.AXUIElementSetMessagingTimeout(app,0.25)
+            win=attr(app,'FocusedWindow')
+        elif not check and window_cmd and window_cmd[1].lower() in ('open','show','focus','switch to'):
+            # A named launch doesn't depend on the previously focused app.
+            win=None
+        else:return 'Focus the target app first.'
         if check=='text_state':
             import effects
             if last_text and time.monotonic()-last_text[0]<=120 and last_text[1:3]==(pid,win):
@@ -802,31 +911,22 @@ def perform(action,stop,check=False,visual=False):
             return 'Direct controls ready.' if win else 'Accessibility is on. Focus an app with a window.'
         if stop.is_set():return 'Stopped.'
 
-
-        window_cmd=re.fullmatch(r'(minimi[sz]e|hide|show|open|switch to|focus)\s+(.+)',action,re.I)
         if window_cmd:
             verb=window_cmd[1].lower()
             name=re.sub(r'^(the |my )| (app|application|window)$','',window_cmd[2].strip(),flags=re.I)
-            owner=kit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
             if name.casefold() not in ('window','current','current window','this','this window','app','active','active window'):
                 apps=running_apps(name)
                 if not apps and verb in ('open','show','focus','switch to'):
                     paths=app_names.installed(name)
                     if len(paths)>1:return 'More than one app matches '+name+'.'
                     if not paths:return 'I can’t find '+name+'.'
-                    if stop.is_set():return 'Stopped.'
-                    ok=kit.NSWorkspace.sharedWorkspace().openURL_(kit.NSURL.fileURLWithPath_(str(paths[0])))
-                    if not ok:return 'Could not open that app.'
-                    for _ in range(55):
-                        if stop.is_set():return 'Stopped.'
-                        current=kit.NSRunningApplication.runningApplicationWithProcessIdentifier_(front())
-                        if current and current.bundleURL() and os.path.realpath(current.bundleURL().path())==os.path.realpath(paths[0]):
-                            return 'Opened '+str(current.localizedName() or paths[0].stem)+'.'
-                        time.sleep(.05)
-                    return 'I couldn’t verify that the requested app opened.'
+                    return open_installed(paths[0],stop)
                 if not apps:return missing_app(name)
                 if len(apps)>1:return 'More than one app matches '+name+'.'
                 owner=apps[0]
+            else:
+                if pid<=0:return 'Focus the target app first.'
+                owner=kit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
             if not owner or stop.is_set():return 'Stopped.'
             if verb=='hide' or verb.startswith('minimi'):
                 verb='hide' if verb=='hide' else 'minimize'
@@ -835,29 +935,7 @@ def perform(action,stop,check=False,visual=False):
                 if not isinstance(target,dict) or not target.get('ref'):return 'I couldn’t identify that window.'
                 return reference.act({'ref':target['ref'],'verb':verb},stop)
 
-            # Activating a running app alone can leave its only window in the Dock.
-            target=ax.AXUIElementCreateApplication(owner.processIdentifier())
-            ax.AXUIElementSetMessagingTimeout(target,.2)
-            windows=[w for w in attr(target,'Windows') or [] if attr(w,'Subrole')=='AXStandardWindow']
-            if windows and all(attr(w,'Minimized') for w in windows):
-                if len(windows)>1:return 'Several windows are minimized. Which one?'
-                if stop.is_set():return 'Stopped.'
-                if ax.AXUIElementSetAttributeValue(windows[0],'AXMinimized',False):
-                    return 'I couldn’t restore that window.'
-                for _ in range(26):
-                    if stop.is_set():return 'Stopped.'
-                    if attr(windows[0],'Minimized')==False:break
-                    time.sleep(.035)
-                else:return 'I couldn’t verify that the window was restored.'
-            if stop.is_set():return 'Stopped.'
-            if not owner.activateWithOptions_(kit.NSApplicationActivateIgnoringOtherApps):
-                return 'Could not switch apps.'
-            for _ in range(24):
-                if stop.is_set():return 'Stopped.'
-                if front()==owner.processIdentifier() and not owner.isHidden() and (not windows or (attr(target,'FocusedWindow') in windows and attr(attr(target,'FocusedWindow'),'Minimized')==False)):
-                    return 'Focused '+str(owner.localizedName())+'.'
-                time.sleep(.035)
-            return 'I couldn’t verify the app is in front.'
+            return window_reference.show_app(owner,stop)
         if not win:return 'Focus the target window first.'
         import effects,steps
         module=sys.modules[__name__]
