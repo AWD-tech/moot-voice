@@ -5,8 +5,13 @@ sdk=$(xcrun --sdk macosx --show-sdk-path)
 extra=(Lab/*.swift Developer/*.swift)
 mkdir -p ../.build/smoke-home
 out="../.build/smoke-${1:-mobile}"
-xcrun --sdk macosx swiftc -sdk "$sdk" -target arm64-apple-ios18.0-macabi -swift-version 5 -parse-as-library -j 2 \
+Scripts/woof-swiftc macosx "$sdk" arm64-apple-ios18.0-macabi -swift-version 5 -parse-as-library -j 2 \
     -D MOOT_SMOKE -Fsystem "$sdk/System/iOSSupport/System/Library/Frameworks" -I "$sdk/System/iOSSupport/usr/include" \
-    -L "$sdk/System/iOSSupport/usr/lib" App/*.swift ../app/InteractionSounds.swift Pairing/*.swift Core/*.swift \
+    -L "$sdk/System/iOSSupport/usr/lib" App/*.swift Transport/*.swift ../app/InteractionSounds.swift Pairing/*.swift Core/*.swift \
     Smoke/Smoke.swift ${extra[@]+"${extra[@]}"} -o "$out"
-HOME="$PWD/../.build/smoke-home" CFFIXED_USER_HOME="$PWD/../.build/smoke-home" "$out"
+home="$(mktemp -d "$PWD/../.build/smoke-home/trial.XXXXXXXX")"
+trap 'rm -r -- "$home"' EXIT
+export HOME="$home" CFFIXED_USER_HOME="$home"
+"$out"
+MOOT_SMOKE_STATE=write "$out"
+MOOT_SMOKE_STATE=read "$out"

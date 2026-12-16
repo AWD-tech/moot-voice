@@ -2,12 +2,17 @@ import Foundation
 import SwiftUI
 import UIKit
 
-/// A Mac Catalyst process with in-memory state, no LAN or microphone calls.
+/// A Mac Catalyst process with an isolated home, no LAN or microphone calls.
 @main struct Smoke {
   @MainActor static func main() async throws {
     let defaults = UserDefaults.standard
     defaults.set(false, forKey: "readReplies")
     defaults.set(false, forKey: "interactionSounds")
+    if let phase = ProcessInfo.processInfo.environment["MOOT_SMOKE_STATE"] {
+      try coldStart(phase)
+      return
+    }
+    standaloneRequests()
     try translationDemo()
     let model = Assistant(persist: false)
     model.aloud = false
@@ -154,6 +159,92 @@ import UIKit
     precondition(run.pending == nil && run.report == "Verified in Moot Pad.")
     print("Passed developer review protocol with synthetic receipt.")
   }
+  /// A second process must restore work without reviving an approval.
+  @MainActor static func coldStart(_ phase: String) throws {
+    let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]!)
+      .standardizedFileURL.resolvingSymlinksInPath()
+    let storage = URL.applicationSupportDirectory.standardizedFileURL.resolvingSymlinksInPath()
+    guard home.lastPathComponent.hasPrefix("trial."),
+      home.deletingLastPathComponent().lastPathComponent == "smoke-home",
+      storage.path.hasPrefix(home.path + "/")
+    else { throw CocoaError(.fileWriteNoPermission) }
+    let model = Assistant()
+    model.aloud = false
+    precondition(!model.supervised && !model.saveWarning)
+    if phase == "write" {
+      precondition(model.note.isEmpty && model.board.items.isEmpty && model.bindings.isEmpty)
+      model.send("Note Cobalt Lantern")
+      model.send("New task Copper Meadow")
+      model.send("Queue Second task")
+      precondition(model.addBinding(phrase: "Open Calculator", name: "Demo Calculator"))
+      model.send("Open Calculator")
+      precondition(model.offer != nil && !model.saveWarning)
+      return
+    }
+    precondition(phase == "read")
+    precondition(model.note == "Cobalt Lantern")
+    precondition(model.board.items.map(\.state) == [.paused, .queued])
+    precondition(model.bindings.count == 1 && model.offer == nil && model.deviceRequest == nil)
+    model.send("Resume task 1")
+    precondition(model.board.active?.title == "Copper Meadow")
+    model.send("Finish task")
+    precondition(model.board.active?.title == "Second task")
+    model.send("Open Calculator")
+    precondition(model.offer?.action == .phone(.shortcut(name: "Demo Calculator", input: nil)))
+    model.cancel()
+    print("Passed two-process relaunch, saved note, queue, resume, shortcut binding and expired review.")
+  }
+
+  /// Exercise the regular phone request router. No runner, Mac peer or live URLs.
+  /// This is a Catalyst regression test, not evidence of physical disconnection.
+  @MainActor static func standaloneRequests() {
+    let model = Assistant(persist: false) { _, _ in
+      preconditionFailure("A review must not run a shortcut")
+    }
+    model.aloud = false
+    model.provider = .off
+    model.voiceReview = true
+    precondition(!model.supervised)
+    func check(_ phrase: String, answer: String? = nil, review: External? = nil) {
+      for spoken in [false, true] {
+        if spoken { model.voice.onText?(phrase) } else { model.send(phrase) }
+        precondition(model.request == phrase, phrase)
+        if let answer { precondition(model.answer.contains(answer), phrase + " → " + model.answer) }
+        precondition(model.offer?.action == review, phrase)
+        precondition(model.deviceRequest == nil && model.sheet == nil && !model.waitingForShortcut, phrase)
+        precondition(model.spokenReview == (spoken ? model.offer?.id : nil), phrase)
+        if let pending = model.offer {
+          model.background()
+          model.foreground()
+          precondition(model.offer == nil && !model.decide("Run once", id: pending.id), phrase)
+        }
+      }
+    }
+    check("Five times five", answer: "5 × 5 = 25")
+    check("Calculate 23 plus 19", answer: "23 + 19 = 42")
+    check("What is 25 divided by 5?", answer: "25 ÷ 5 = 5")
+    check("Multiply five by five in Calculator", answer: "I didn’t open Calculator")
+    check("Open Calculator", answer: "Open Calculator")
+    check("Show stopwatch", answer: "Voice Control")
+    check("Open Notes", answer: "Voice Control")
+    check("Tap the red button", answer: "Voice Control")
+    check("What's on screen?", answer: "screenshot")
+    check("Open Shortcuts", review: .destination(.shortcuts))
+    check("Open example.org", review: .destination(.website("example.org")))
+    check("Search the web for hiking", review: .destination(.lookup(.web, "hiking")))
+    check("Search music for Cobalt", review: .destination(.lookup(.music, "Cobalt")))
+    check("Walking directions to Toronto", review: .destination(.map("walking", "Toronto")))
+    check("Draft message On my way", review: .destination(.draft(.message, "On my way")))
+    check("Draft email Thanks", review: .destination(.draft(.email, "Thanks")))
+    check("Draft event Coffee", review: .destination(.draft(.event, "Coffee")))
+    check("Remind me to pack lunch", review: .phone(.reminder("pack lunch")))
+    check("Run shortcut Morning Light", review: .phone(.shortcut(name: "Morning Light", input: nil)))
+    precondition(model.addBinding(phrase: "Open Calculator", name: "My Calculator"))
+    check("Open Calculator", review: .phone(.shortcut(name: "My Calculator", input: nil)))
+    model.voiceReview = false
+    print("Passed 20 standalone request cases via typed and injected transcripts. External actions stopped at review.")
+  }
+
   @MainActor static func translationDemo() throws {
     // Model the URL handoff and return only. Never call iOS Shortcuts during smoke.
     var launches: [URL] = []

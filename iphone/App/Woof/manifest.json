@@ -1,0 +1,22 @@
+{
+  "5 × 5 = 25": "five-times-five",
+  "Moot is ready.": "moot-ready",
+  "Open Calculator?": "open-calculator",
+  "Opening Calculator.": "opening-calculator",
+  "Ready.": "ready",
+  "Ready": "ready",
+  "Stopped.": "stopped",
+  "Task started.": "task-started",
+  "Task queued.": "task-queued",
+  "Note saved.": "note-saved",
+  "Listening.": "listening",
+  "Listening": "listening",
+  "How can I help?": "how-can-i-help",
+  "Task paused.": "task-paused",
+  "Task finished.": "task-finished",
+  "No active task.": "no-active-task",
+  "No tasks yet.": "no-tasks",
+  "Note updated.": "note-updated",
+  "Note replaced.": "note-replaced",
+  "Marked on your screenshot.": "marked"
+}

@@ -30,9 +30,9 @@ The [published setup](https://github.com/DanielOu1208/stardive/blob/8fa7fbeda446
 
 ## Moot evidence and limits
 
-The [Moot phone build](../iphone/README.md) removes the embedded browser. A web link goes through review and opens externally. Local math handles the spoken five-times-five example and clearly labels where it ran. The separate supervised test driver can attempt Calculator actions in an approved development session. Compilation is the only evidence for the new driver path.
+The [Moot phone build](../iphone/README.md) opens reviewed web links externally. Ordinary arithmetic runs in Moot. The [Calculator trial](../iphone/README.md#calculator-trial) requires a separate Mac-started helper and approval of the **Moot Calculator** pairing notification. Pairing lasts up to ten minutes. The helper must remain active. Operation after unplugging is unverified.
 
-The ordinary app was installed on an iPhone 13. The last verified physical step for 0.4.1 was installation and version readback. There is no observed disconnected relaunch, native Calculator result, Google Translate change or ChatGPT draft from this build. The supervised driver was not running. Live voice, physical interruption, restart and loss of pairing still need device tests.
+Moot 0.5.1 build 6 was installed on an iPhone 13. Build 5 verified a long Juno reply on that phone. Separate offline Catalyst tests generated long replies with both Juno and Mira using [Underdog Woof](https://underdog.ai). The app can request a 45-second Lock Screen listening indicator. No live Calculator result, Google Translate change, ChatGPT draft or disconnected relaunch has been verified for build 6.
 
 The 0.5.0 source adds [reviewed translation shortcuts](../iphone/README.md#translate-and-change-languages-by-voice). It supports changing the target language while retaining the original text, before approval or after a matching result. The Catalyst test used a simulated callback. It provides no evidence of tapping Google Translate controls. A phone test needs two configured shortcuts, fresh confirmation for each language, observation of the returned text and a separate check of translation quality.
 

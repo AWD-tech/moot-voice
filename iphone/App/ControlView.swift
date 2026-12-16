@@ -11,6 +11,7 @@ struct ControlView: View {
   var body: some View {
     NavigationStack {
       List {
+        TrialSection(session: model.calculator)
         NavigationLink {
           SystemAccessGuide()
         } label: {
@@ -91,7 +92,7 @@ struct ControlView: View {
         }
         Section {
           Text(
-            "Clock tabs, Calculator keys and app switching require a supervised Xcode session. Moot cannot freely tap other apps when running alone."
+            "Clock tabs and general app switching require a supervised Xcode session. Moot cannot freely tap other apps when running alone."
           )
           .font(.footnote).foregroundStyle(.secondary)
         } header: {

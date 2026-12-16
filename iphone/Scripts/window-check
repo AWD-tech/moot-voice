@@ -16,9 +16,9 @@ cat > "$out/Contents/Info.plist" <<'PLIST'
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 </dict></plist>
 PLIST
-xcrun --sdk macosx swiftc -sdk "$sdk" -target arm64-apple-ios18.0-macabi -swift-version 5 -parse-as-library -j 2 \
+Scripts/woof-swiftc macosx "$sdk" arm64-apple-ios18.0-macabi -swift-version 5 -parse-as-library -j 2 \
     -D MOOT_SMOKE -Fsystem "$sdk/System/iOSSupport/System/Library/Frameworks" -I "$sdk/System/iOSSupport/usr/include" \
-    -L "$sdk/System/iOSSupport/usr/lib" App/*.swift ../app/InteractionSounds.swift Pairing/*.swift Core/*.swift \
+    -L "$sdk/System/iOSSupport/usr/lib" App/*.swift Transport/*.swift ../app/InteractionSounds.swift Pairing/*.swift Core/*.swift \
     Developer/*.swift Lab/*.swift Smoke/Window.swift -o "$out/Contents/MacOS/Layout"
 codesign --force --sign - --timestamp=none "$out"
 if [[ "${1:-}" == --run ]]; then MOOT_RENDER="$PWD/../.build" "$out/Contents/MacOS/Layout"; fi

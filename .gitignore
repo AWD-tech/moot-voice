@@ -10,3 +10,5 @@ __pycache__/
 *.bin
 *.npz
 .env*
+/iphone/App/Woof/model.bin
+/iphone/App/Woof/model.partial

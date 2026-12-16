@@ -147,7 +147,9 @@ struct Home: View {
   var status: String {
     if voice.listening { return model.capture.armed ? "Recording draft · 45s max" : "Listening" }
     if model.waitingForShortcut { return "Waiting for Shortcuts" }
-    if voice.speaking { return "Speaking" }
+    if let speaker = voice.speakingVoice {
+      return voice.preparingSpeech ? "Preparing · \(speaker.rawValue)" : "Speaking · \(speaker.rawValue)"
+    }
     if model.busy { return "Working" }
     return "Ready"
   }
@@ -201,6 +203,7 @@ struct Home: View {
             .center
           )
           .accessibilityIdentifier("answer").textSelection(.enabled)
+          if voice.speaking { WoofCredit() }
           if !voice.status.isEmpty { Text(voice.status).font(.callout).foregroundStyle(.secondary) }
           if model.showProviderSetup {
             Button("Choose chat provider") {
@@ -371,6 +374,13 @@ struct WorkList: View {
   }
 }
 
+private struct WoofCredit: View {
+  var body: some View {
+    Link("Voice by Underdog Woof", destination: URL(string: "https://underdog.ai")!)
+      .font(.footnote)
+  }
+}
+
 struct Preferences: View {
   @Environment(\.dismiss) private var dismiss
   @ObservedObject var model: Assistant
@@ -382,6 +392,14 @@ struct Preferences: View {
         NavigationLink("Hands-free access") { SystemAccessGuide() }
         Section("Voice") {
           Toggle("Speak replies", isOn: model.$aloud)
+          Picker("Reply voice", selection: model.voice.$replyVoice) {
+            ForEach(ReplyVoice.allCases, id: \.self) { Text($0.rawValue) }
+          }
+          VStack(alignment: .leading, spacing: 6) {
+            Text("Juno and Mira read English replies on this iPhone. If Woof is unavailable, replies stay on screen.")
+              .font(.footnote)
+            WoofCredit()
+          }
           Toggle("Button sounds", isOn: $sounds)
           Toggle("Listen for confirmation", isOn: model.$voiceReview)
           Text(
@@ -402,7 +420,7 @@ struct Preferences: View {
           ) { Text($0) }
         }
         Text(
-          "Speech requires an installed on-device language. Tap the microphone to interrupt a spoken reply. See Phone for app actions and your shortcuts."
+          "Listening requires an installed on-device language. Tap the microphone to interrupt a spoken reply. See Phone for app actions and your shortcuts."
         )
       }.navigationTitle("Settings").toolbar { Button("Done") { dismiss() } }
     }

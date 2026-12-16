@@ -8,7 +8,7 @@ This development build needs signing, a provisioned device and Developer Mode at
 
 | Goal | What works on the iPhone | Approval or helper |
 | --- | --- | --- |
-| Open or use an app | Use an available app action, link or a shortcut you created. For example, create an Open App shortcut for Calculator and bind “Calculator now” to it. | Confirm each request. The destination can ask for further permission. Otherwise “Calculator now” gives Voice Control instructions. |
+| Open or use an app | Use an available app action, link or shortcut. For example, bind “Calculator now” to an Open App shortcut for Calculator. | Review each shortcut request. The separate Calculator trial requires pairing. |
 | Tap another app’s controls | Use [Apple Voice Control](https://support.apple.com/guide/iphone/use-voice-control-iph2c21a3c88/ios) for visible controls. | Enable it under Accessibility. iOS handles those gestures. Moot cannot inspect or verify them. |
 | Keep an entry point visible | In Phone → Hands-free access, follow the [AssistiveTouch](https://support.apple.com/guide/iphone/use-assistivetouch-iph96b21954/ios) setup. Assign a shortcut if offered, or use Siri. | Requires user setup. The floating button belongs to iOS. Moot has no permanent overlay above other apps. |
 | Speak from another app | Say “Siri, talk to Moot” or set up [Vocal Shortcuts](https://support.apple.com/guide/iphone/use-vocal-shortcuts-iph7f242ea2c/27/ios/27). | iOS listens for the wake phrase and opens Moot. Unlock and grant microphone and speech permissions. |
@@ -16,6 +16,18 @@ This development build needs signing, a provisioned device and Developer Mode at
 | Run supervised UI tests | An Xcode test can open selected apps and interact with specified controls. | Requires a separate signed test runner and a live supervised session. The standard build excludes the test runner. |
 
 [Apple’s app sandbox](https://support.apple.com/guide/security/sec15bfe098e/web) limits access to other apps. Microphone access and the [audio background mode](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/record) do not grant unlimited execution or permission to control other apps. Setup is optional. No accessibility setting is changed by Moot.
+
+## Listening and spoken replies
+
+Moot listens for up to 45 seconds per recording. When iOS allows Live Activities, the Lock Screen can show the listening status and remaining time. It contains no transcript. Recording may end early.
+
+Choose **Juno** or **Mira** in Settings. Moot reads English replies locally with [Underdog Woof](https://underdog.ai). Long answers render in sections. If Woof cannot speak a reply, it stays on screen. There is no system voice fallback.
+
+## Calculator trial
+
+Start **Moot Trial** from the Mac with Developer Mode enabled on the phone. In **Phone → Pair Calculator helper**, approve only the **Moot Calculator** notification you requested. Pairing lasts up to ten minutes. While paired, requests naming Calculator can run without another confirmation. Use **Disconnect Calculator** to end the session.
+
+The helper must stay active. Pairing, continued operation after unplugging and a live Calculator result remain unverified. Ordinary arithmetic runs inside Moot.
 
 ## Use your signed-in AI app
 
@@ -52,11 +64,15 @@ Moot checks the callback against the pending shortcut and accepts one text resul
 
 In **Phone → Add voice command**, connect an exact phrase to a shortcut that already exists on this iPhone. For example, make a shortcut in Shortcuts that opens your preferred notes app, then link “Open my notes” to it in Moot. Review the steps first. A shortcut can change data or share it with other people. The phrase and name stay in Moot’s local data.
 
-**Settings → Listen for confirmation** is optional. A spoken request can start a second recording for “Run once” or “Cancel”. Nearby speech can confirm a request. Keep this off in shared spaces. Typed requests still require a separate decision. Reviews expire after 45 seconds and become invalid when work changes.
+**Settings → Listen for confirmation** is optional. A spoken request can start a second recording for “Run once” or “Cancel”. Nearby speech can confirm a request. Keep this off in shared spaces. Typed shortcut requests still require a separate decision. Reviews expire after 45 seconds and become invalid when work changes.
 
 Speech uses installed on-device recognition where available. Tap the microphone to interrupt speech. Current-screen questions require a screenshot you select. Vision reads and marks the selection in Moot. It has no general view into other apps. iOS decides which app handles each link. An accepted link does not prove the destination displayed the intended content.
 
 ## Run and test
+
+For offline speech, use Python 3 with NumPy and the pinned [Underdog Woof](https://huggingface.co/LoyalAI/Underdog-Woof) runtime. From `iphone/`, run `Scripts/pack-woof` to generate `App/Woof/model.bin` before building. It reads `/Applications/Moot.app/Contents/Resources/Woof` by default. Set `MOOT_WOOF_BUNDLE` to use another directory containing `underdog_woof/` and `woof_int8.npz`. Run `Scripts/test-woof` for a silent Catalyst test of long replies and cancellation.
+
+[Voice by Underdog Woof](https://underdog.ai) · Copyright 2026 Conway. The native C++ port uses Accelerate and converted weights. The decoder derives from Kyutai’s Mimi. See the [credits](App/Woof/NOTICE) and [Underdog Non-Commercial License 1.0](App/Woof/LICENSE). Commercial use of the model or its audio requires a separate license.
 
 Open [Moot.xcodeproj](Moot.xcodeproj) in Xcode 26 or later. Choose your development team, select an unlocked iPhone with Developer Mode and run **MootMobile**. The app retains the original mobile bundle identifier. There is no second Developer installation. The deployment target is iOS 18. Unified [Maps links](https://developer.apple.com/documentation/mapkit/unified-map-urls) require iOS 18.4 or later. The [Mac companion](MacPeer/README.md) is optional.
 
@@ -83,6 +99,8 @@ Use `Scripts/check --without-icon` if the asset compiler reports a missing simul
 
 See the [Stardive recording, public replies and runtime comparison](../docs/stardive-reference.md) for the native app test cases.
 
+- **iPhone 13, 0.5.1 build 6** — Installed. Live Calculator control and operation after disconnecting from the Mac remain unverified.
+- **iPhone 13, 0.5.1 build 5** — Verified a long Juno reply on the phone. Separate offline Catalyst tests generated long replies with both Juno and Mira and checked cancellation without speaker playback.
 - **Physical iPhone 13, 0.4.1 build 3** — Installed the signed app and verified the installed version. No embedded browser remains. The device was locked at the launch check. No disconnected run or cross-app tap is claimed.
 - **0.5.0 build 4, local only** — 39 Swift tests passed. The Catalyst smoke test injected spoken text, corrected a translation before approval, rejected the stale approval, inspected a simulated handoff URL, accepted one matching callback, rejected a replay and confirmed the next review retained the original source. No actual shortcut, microphone, speaker or phone was used for this test. Unsigned device and simulator SDK builds passed with the icon fallback. No device install for this build.
 - **Earlier local test** — 34 Swift tests and four offline Mac pairing suites passed. Catalyst verified spoken multiplication as transcript text, external link review cancellation, notes, task transitions, a shortcut binding and cancellation, draft routing, OCR, stale-image handling and a simulated runner receipt. Rendered Talk, Work and Phone in a UIKit window.

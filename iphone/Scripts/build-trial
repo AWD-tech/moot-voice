@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Prepare or build the separate, unsigned Moot Calculator test runner.
+
+Run iphone/Scripts/build-trial with Git, Python 3, XcodeGen and the iOS SDK.
+The first run fetches the pinned Stardive checkout into .build/stardive.
+Later runs use that clean checkout offline. Products go to .build/MootTrial.
+Use --prepare-only NEW_DIRECTORY to inspect the sources without Xcode.
+No target is signed, installed, launched or paired by this script.
+"""
+
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+PHONE = Path(__file__).resolve().parents[1]
+BUILD = PHONE.parent / ".build"
+SOURCE = BUILD / "stardive"
+URL = "https://github.com/DanielOu1208/stardive.git"
+REV = "8fa7fbeda4468e36faa2881e6a627a3ad63b00f9"
+
+
+def export(out):
+    if not SOURCE.exists():
+        with tempfile.TemporaryDirectory(dir=BUILD) as temp:
+            repo = Path(temp) / "stardive"
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            subprocess.run(["git", "fetch", "--depth=1", "--no-tags", URL, REV], cwd=repo, check=True)
+            subprocess.run(["git", "checkout", "-q", "--detach", REV], cwd=repo, check=True)
+            repo.rename(SOURCE)
+
+    def git(*args):
+        return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=SOURCE)
+
+    if (git("rev-parse", "HEAD").decode().strip() != REV
+            or git("status", "--porcelain", "--untracked-files=all")):
+        raise SystemExit(f"Expected a clean {REV} checkout in {SOURCE}. Left it unchanged.")
+
+    # Export only committed runner inputs. Never copy local signing overrides,
+    # existing objects, the companion app or any of the upstream executables.
+    archive = git("archive", REV + ":vendor/iCTRL", "project.yml", "Config/Signing.xcconfig",
+                  "iCTRLKit", "iCTRLUITests", "LICENSE", "NOTICE.md")
+    out.mkdir(mode=0o700)
+    subprocess.run(["tar", "-xf", "-"], cwd=out, input=archive, check=True)
+
+
+def patch(path, edits):
+    """Require a single exact match, even under python -O. A pair marks a span."""
+    text = path.read_text()
+    for anchor, replacement in edits:
+        markers = anchor if isinstance(anchor, tuple) else (anchor,)
+        for marker in markers:
+            if text.count(marker) != 1:
+                raise SystemExit(f"Unexpected {path.name} near {marker!r}")
+        start = text.index(markers[0])
+        end = text.index(markers[1], start) if len(markers) == 2 else start + len(anchor)
+        text = text[:start] + replacement + text[end:]
+    path.write_text(text)
+
+
+def prepare(out):
+    export(out)
+    tests = out / "iCTRLUITests"
+    for source in (PHONE / "Helper/Calculator.swift", PHONE / "Lab/DeviceCommand.swift"):
+        shutil.copyfile(source, tests / source.name)
+    (out / "Stub.swift").write_text("import UIKit\n@main final class Host: UIResponder, UIApplicationDelegate {}\n")
+    patch(out / "project.yml", [
+        (("      - path: iCTRLApp\n", "\n  iCTRLUITests:\n"), """      - path: Stub.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.mootvoice.testrig
+        GENERATE_INFOPLIST_FILE: YES
+"""),
+        ("      - path: iCTRLUITests\n", "      - path: iCTRLUITests\n        excludes: [ScreenRecordingDisabler.m]\n"),
+        (("      # The operating manual", "    dependencies:"), ""),
+    ])
+
+    callback = "srv.onRPCRequest = { [weak self] method, params, completion in"
+    patch(tests / "iCTRLUITests.swift", [
+        ("// Modified by the Stardive project", "// Modified for Moot. Loopback only, mandatory approval and closed Calculator API.\n// Modified by the Stardive project"),
+        ("remoteAccessEnabled = Self.persistedRemoteAccess", "remoteAccessEnabled = false"),
+        ("let port = Self.persistedPort\n", "let port: UInt16 = 8200\n"),
+        (("        // Dev convenience:", "        if let s = server { configureServerCallbacks(s) }"), ""),
+        # Keep notification approval and Stop. Remove LAN discovery, remote
+        # access actions and the upstream ability to launch arbitrary callbacks.
+        (("        observeNetworkChanges()\n", "        // Background the runner now"), ""),
+        (("    // MARK: - URL Scheme Callback", "    // MARK: - Notifications Setup"),
+         "    private func handlePendingCallbackIfAny() { _ = URLSchemeHandler.shared.takeAllPendingURLs() }\n\n"),
+        (("        let enableRemoteAction =", "        let stopServerAction ="), ""),
+        ("actions: [enableRemoteAction, stopServerAction]", "actions: [stopServerAction]"),
+        (('        // Handle "Enable Remote Access"', "        // Handle auth request responses."), ""),
+        (("    private func enableRemoteAccess() {", "    /// Decide how to announce remote access"), ""),
+        ("        lines.append(L10n.t(remoteAccessEnabled ? .longPressNearbyOrStop : .longPressRemoteOrStop))\n", ""),
+        # Tapping the notification body must never count as pressing Allow.
+        (("        case UNNotificationDefaultActionIdentifier:", "        case UNNotificationDismissActionIdentifier:"), ""),
+        (callback, callback + """
+            // Moot development build. Limit RPC and launches to the on-phone demo.
+            guard method == "moot_calculator" || method == "moot_ready" else {
+                completion(nil,.internalError)
+                return
+            }
+"""),
+        ("else if let handler = self.actionHandler {", "else if self.actionHandler != nil {"),
+        ("result = handler.dispatch(method: method, params: params)",
+         'result = (method == "moot_ready" ? ["status": .string("moot-1")] : CalculatorTrial.run(params), nil)'),
+        ("if Self.mainThreadMethods.contains(method) && !Thread.isMainThread",
+         'if method == "moot_calculator" && !Thread.isMainThread'),
+        # Calculator stops after 17 seconds. The client waits for 24.
+        ("let budget = Self.rpcBudget(for: method, params: params)",
+         'let budget = method == "moot_calculator" ? 20.0 : Self.rpcBudget(for: method, params: params)'),
+    ])
+    # Match the phone's ten-minute, memory-only grant. Keep lastActiveAt
+    # fixed at creation so further requests cannot extend the expiry.
+    patch(out / "iCTRLKit/AuthManager.swift", [
+        (("    /// A session expires only", "    /// Max sessions to keep"),
+         "    // Modified for Moot. No saved credentials or sliding expiry.\n    static let inactivityWindow: TimeInterval = 600\n"),
+        ("        loadFromKeychain()\n", ""),
+        (("    /// One-shot pairing bypass", "    /// Pairing state:"), ""),
+        (("    /// Arm a ONE-SHOT", "    func requestAuth("), ""),
+        (("        if !nearby && takeSingleAutoApproval()", "        guard let delegate = delegate"), ""),
+        ("now.timeIntervalSince(session.lastActiveAt) > Self.inactivityWindow", "now >= session.expiresAt || now < session.grantedAt"),
+        ("        session.lastActiveAt = now\n", ""),
+        (("    // MARK: - Persistence", "\n}\n\n// MARK: - ISO8601"), "    private func persist() {}"),
+    ])
+    patch(out / "iCTRLKit/JSONRPCServer.swift", [
+        ("// Modified by the Stardive project", "// Modified for Moot. Reject generic RPC including stream tickets.\n// Modified by the Stardive project"),
+        ("self.localOnly = localOnly", "self.localOnly = true"),
+        (("        // Split off any query string", '        case ("POST", "/pair")'), """        guard isLoopback(connection) else { return sendUnauthorizedHTTP(connection) }
+        switch (method, path) {
+"""),
+        (('        case ("OPTIONS", _):', '        default:\n            sendHTTPResponse(connection: connection, status: 404'), ""),
+        ('guard rpcRequest.jsonrpc == "2.0" else {',
+         'guard rpcRequest.jsonrpc == "2.0", ["moot_ready","moot_calculator"].contains(rpcRequest.method) else {'),
+    ])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--prepare-only", type=Path, metavar="NEW_DIRECTORY",
+                        help="write the patched source tree to a new directory and stop")
+    args = parser.parse_args()
+    BUILD.mkdir(exist_ok=True)
+    if args.prepare_only:
+        prepare(args.prepare_only)
+        print(args.prepare_only.resolve())
+        return
+
+    products = BUILD / "MootTrial"
+    with tempfile.TemporaryDirectory(dir=BUILD) as temp:
+        out = Path(temp) / "runner"
+        prepare(out)
+        subprocess.run(["xcodegen", "generate", "--quiet"], cwd=out, check=True)
+        subprocess.run([
+            "xcodebuild", "-quiet", "-target", "iCTRLUITests", "-project", "iCTRL.xcodeproj",
+            "-sdk", "iphoneos", "-configuration", "Debug", "-jobs", "2",
+            f"SYMROOT={products}", f"OBJROOT={out}/build/objects", "ARCHS=arm64",
+            "CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_REQUIRED=NO",
+            "ICTRL_BUNDLE_PREFIX=org.mootvoice", "COMPILER_INDEX_STORE_ENABLE=NO", "build",
+        ], cwd=out, check=True)
+    runner = products / "Debug-iphoneos/iCTRLUITests-Runner.app"
+    if not (runner / "PlugIns/iCTRLUITests.xctest/iCTRLUITests").is_file():
+        raise SystemExit("Missing Calculator test bundle")
+    print(runner)
+
+
+if __name__ == "__main__":
+    main()

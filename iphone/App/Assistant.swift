@@ -5,6 +5,8 @@ import SwiftUI
 
 @MainActor final class Assistant: ObservableObject {
   private let phone = PhoneActions()
+  let calculator = CalculatorSession()
+  private var calculatorResult: String?
   @Published var deviceRequest: DeviceCommand?
   @AppStorage("chatProvider") private var savedProvider = ""
   @AppStorage("providerNames") private var savedNames = Data()
@@ -139,9 +141,12 @@ import SwiftUI
   }
   func foreground() {
     away = false
+    if let receipt = calculatorResult { answer = receipt; calculatorResult = nil }
     presentDraft()
   }
   func protect() {
+    calculator.disconnect()
+    calculatorResult = nil
     cancel()
     clearImage()
     request = ""
@@ -283,6 +288,8 @@ import SwiftUI
     interrupt()
   }
   private func interrupt() {
+    calculator.cancel()
+    calculatorResult = nil
     endShortcut()
     phone.invalidate()
     cancelLocal()
@@ -383,11 +390,23 @@ import SwiftUI
       if supervised {
         deviceRequest = action
         selected = 3
+      } else if action.app == .calculator && calculator.available &&
+          text.localizedCaseInsensitiveContains("calculator") {
+        busy = true
+        reply("Opening Calculator.")
+        calculator.perform(action) { [weak self] message in
+          guard let self else { return }
+          self.busy = false
+          if self.away { self.calculatorResult = message }
+          else { self.reply(message, read: false) }
+        }
       } else if let math = action.arithmetic {
         let status =
           text.localizedCaseInsensitiveContains("calculator")
           ? " Calculated in Moot. I didn’t open Calculator." : ""
         reply("\(math.expression) = \(math.result)\(status)")
+      } else if action == .show(.calculator) {
+        reply("Open Calculator with a linked shortcut or pair the Calculator helper in Phone.")
       } else if case .show(let app) = action {
         reply(
           "With Apple Voice Control on, say “Open \(app.rawValue)”. Or link this request to an Open App shortcut in Phone."

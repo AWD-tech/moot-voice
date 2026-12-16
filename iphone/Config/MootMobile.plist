@@ -43,6 +43,8 @@
 	<string>Add a reminder you approve and verify the new record by its identifier.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Transcribe requests on this device.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

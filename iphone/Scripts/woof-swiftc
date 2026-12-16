@@ -1,0 +1,16 @@
+#!/bin/bash
+# Compile Woof for the same target as the Swift executable. These checks do
+# not play speech, so they can run without the optional model or WAVs.
+set -euo pipefail
+platform=$1
+sdk=$2
+target=$3
+shift 3
+work=$(mktemp -d "${TMPDIR:-/tmp}/moot-woof-link.XXXXXXXX")
+trap 'rm -r -- "$work"' EXIT
+for source in NativeWoof/*.cpp; do
+    xcrun --sdk "$platform" clang++ -isysroot "$sdk" -target "$target" -std=c++17 -O3 \
+        -DACCELERATE_NEW_LAPACK=1 -c "$source" -o "$work/$(basename "$source" .cpp).o"
+done
+xcrun --sdk "$platform" swiftc -sdk "$sdk" -target "$target" \
+    -import-objc-header NativeWoof/WoofBridge.h "$@" "$work"/*.o -lc++ -framework Accelerate

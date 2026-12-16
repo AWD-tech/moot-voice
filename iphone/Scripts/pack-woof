@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Build a local fp32 resource using the pinned Underdog Woof numpy runtime."""
+import hashlib, os, struct, sys
+from pathlib import Path
+import numpy as np
+base=Path(os.environ.get("MOOT_WOOF_BUNDLE","/Applications/Moot.app/Contents/Resources/Woof"))
+npz=base/"woof_int8.npz"
+if hashlib.sha256(npz.read_bytes()).hexdigest()!="d895fbbe84b8f4f461e3e94ab48b1164353b1988ce8d365f5aa8263d0de1203e":
+    sys.exit("Expected Moot’s pinned two-voice Woof model.")
+sys.path.insert(0,str(base))
+sys.dont_write_bytecode=True
+from underdog_woof.runtime import deq, unflatten, lin_w
+
+def tensors(path,value):
+    if isinstance(value,dict):
+        if "q8" in value:
+            yield path, deq(value)
+        elif 'q' in value and 's' in value:
+            weights,bias=lin_w(value)
+            yield path+".w",weights
+            if bias is not None:yield path+".b",bias
+        else:
+            for k,v in value.items():yield from tensors((path+"."+k).lstrip("."),v)
+    elif isinstance(value,list):
+        for i,v in enumerate(value):yield from tensors(path+"."+str(i),v)
+    elif isinstance(value,np.ndarray):
+        yield path,value
+
+out=Path(__file__).resolve().parents[1]/"App/Woof/model.bin"
+with np.load(npz,allow_pickle=False) as f:
+    tree=unflatten(f)
+items=list(tensors("",tree))
+with out.with_suffix(".partial").open("wb") as dst:
+    dst.write(b"MWF1"+struct.pack("<I",len(items)))
+    for key,array in items:
+        name=key.encode("ascii")
+        data=np.ascontiguousarray(array,dtype="<f4")
+        dst.write(struct.pack("<II",len(name),data.size))
+        dst.write(name)
+        dst.write(data.tobytes())
+out.with_suffix(".partial").replace(out)
+print(len(items), out.stat().st_size,hashlib.sha256(out.read_bytes()).hexdigest())
