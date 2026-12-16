@@ -161,11 +161,9 @@ import SwiftUI
   enum Prompt: Identifiable {
     case share(String)
     case event
-    case browse(URL)
     case draft(PhoneCommand.Draft, String)
     var id: Int {
       if case .event = self { return 1 }
-      if case .browse = self { return 2 }
       return 0
     }
   }
@@ -313,8 +311,11 @@ import SwiftUI
       if supervised {
         deviceRequest = action
         selected = 3
-      } else if case .sum(let a, let b) = action {
-        reply("\(a) + \(b) = \(a + b)")
+      } else if let math = action.arithmetic {
+        let status =
+          text.localizedCaseInsensitiveContains("calculator")
+          ? " Calculated in Moot. I didn’t open Calculator." : ""
+        reply("\(math.expression) = \(math.result)\(status)")
       } else if case .show(let app) = action {
         reply(
           "With Apple Voice Control on, say “Open \(app.rawValue)”. Or link this request to an Open App shortcut in Phone."
@@ -438,11 +439,6 @@ import SwiftUI
     switch action {
     case .chat(let question): ask(question)
     case .destination(let destination):
-      if case .browse = destination, let page = destination.url {
-        approvedSheet = .browse(page)
-        reply("Opening a private web view.", read: false)
-        return
-      }
       if case .draft(let kind, let text) = destination {
         if kind == .message && !MFMessageComposeViewController.canSendText() {
           reply("Messages is unavailable on this device.")

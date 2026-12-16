@@ -11,8 +11,8 @@ for target in iphoneos iphonesimulator; do
         plutil -lint "$directory/$product.app/Info.plist"
     done
     xcrun nm "$directory/MootMobile.app/MootMobile" > "$directory/consumer-symbols.txt"
-    if grep -Eq 'MootDriver|XCUIApplication' "$directory/consumer-symbols.txt"; then
-        echo "Unexpected test symbols in phone app" >&2
+    if grep -Eq 'MootDriver|XCUIApplication|WKWebView|SFSafariViewController|VoiceBrowser' "$directory/consumer-symbols.txt"; then
+        echo "Unexpected runner or embedded browser in phone app" >&2
         exit 1
     fi
     test -d "$directory/MootDriver-Runner.app/PlugIns/MootDriver.xctest"

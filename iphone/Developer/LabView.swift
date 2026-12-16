@@ -29,7 +29,7 @@ struct LabView: View {
               "Run the MootSupervised test from Xcode on your own unlocked iPhone. Review each request before it runs."
             )
             Text(
-              "Use the runner to open supported apps, navigate Clock or add numbers in Calculator. Moot Pad is optional for practice. Stop the test in Xcode to interrupt it."
+              "Use the runner to open supported apps, navigate Clock or calculate in Calculator. Moot Pad is optional for practice. Stop the test in Xcode to interrupt it."
             )
           }
         }
@@ -122,6 +122,7 @@ struct LabView: View {
               "Open Clock, Calendar, Reminders, Notes, Calculator, Maps, Safari, Photos or Music. Try “Show stopwatch” or “Calculate 23 plus 19”. Calculator must be clear."
             ).font(.footnote)
             Button("Show World Clock") { propose(.device(.clock(.world))) }
+            Button("Calculate 5 × 5") { propose(.device(.product(5, 5))) }
             Button("Calculate 23 + 19") { propose(.device(.sum(23, 19))) }
           }.disabled(run == nil)
           Section("Moot Pad") {

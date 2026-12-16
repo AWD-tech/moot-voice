@@ -38,7 +38,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find your Mac on this network when you choose to pair.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Speak to Moot. If you choose Finish in background, the current request can continue for up to 45 seconds after switching apps.</string>
+	<string>Speak to Moot. If you choose Record a voice draft, the current request can continue for up to 45 seconds after switching apps.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Add a reminder you approve and verify the new record by its identifier.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

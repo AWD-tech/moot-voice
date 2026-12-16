@@ -46,14 +46,6 @@ struct ControlView: View {
           Text("Tap an example to edit it in Talk. Moot asks before handing it to another app.")
         }
         Section {
-          Button("Browse Wikipedia") { model.send("Open Wikipedia") }
-          Text(
-            "Say “Browse” and a website name, such as “Browse example dot org”. In the web view, try “Show links”, “Tap English”, “Scroll down” or “Go back”."
-          )
-        } header: {
-          Text("Web controls")
-        }
-        Section {
           Text(
             "Turn on Voice Control in Settings → Accessibility. Then speak directly to your iPhone."
           )

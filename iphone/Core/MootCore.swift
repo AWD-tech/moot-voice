@@ -138,7 +138,7 @@ enum External: Equatable {
   case replace(String)
   var title: String {
     switch self {
-    case .chat(let question): "Ask via " + question.name
+    case .chat: "Send question?"
     case .destination(let action): action.title
     case .phone(let action): action.title
     case .share: "Open the share sheet for this note?"

@@ -26,10 +26,22 @@ import UIKit
     precondition(!model.waitingForChat)
     model.provider = .chatGPT
     precondition(model.providerShortcut == "My AI")
+    model.send("Browse example dot org")
+    precondition(model.offer?.action == .destination(.website("example.org")) && model.sheet == nil)
+    model.cancel()
+    model.didCloseReview()
+    precondition(model.sheet == nil)
     model.send("Calculator now")
     precondition(model.answer.contains("Open Calculator") && model.offer == nil)
     model.voice.onText?("Calculate 23 plus 19")
     precondition(model.answer == "23 + 19 = 42")
+    model.voice.onText?(
+      "Okay, can you go into the Calculator app and then multiply five times five?")
+    precondition(
+      model.answer.hasPrefix("5 × 5 = 25") && model.answer.contains("in Moot")
+        && model.deviceRequest == nil)
+    model.send("What's 25 divided by 5?")
+    precondition(model.answer == "25 ÷ 5 = 5")
     model.send("My password is sensitive")
     precondition(model.offer == nil)
     model.send("List tasks")

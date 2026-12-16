@@ -140,15 +140,16 @@ import XCTest
           button.tap()
         }
         try wait { button.isSelected && button.isHittable }
-      case .sum(let a, let b):
+      case .sum(let a, let b), .product(let a, let b), .quotient(let a, let b):
+        guard let operation = command.arithmetic else { throw Halt.changed }
         // Never clear the owner's calculation. Require the initial clear state.
         try wait {
           number(0) && (app.buttons["All Clear"].isHittable || app.buttons["AC"].isHittable)
         }
         for (index, value) in [a, b].enumerated() {
           if index == 1 {
-            try key("Add")
-            try wait { app.buttons["Add"].isSelected && number(a) }
+            try key(operation.button)
+            try wait { app.buttons[operation.button].isSelected && number(a) }
           }
           var partial = 0
           for digit in String(value) {
@@ -159,7 +160,7 @@ import XCTest
           }
         }
         try key("Equals")
-        try wait { number(a + b) }
+        try wait { number(operation.result) && !app.buttons[operation.button].isSelected }
       }
       ok = true
     } catch { ok = false }

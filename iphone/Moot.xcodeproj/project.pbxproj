@@ -13,7 +13,6 @@
 		2D0E3DE52EC4615627971AE1 /* Assistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF9ED484B56BEAE1D6F95AA0 /* Assistant.swift */; };
 		391646F1B694B24109F6B03E /* DeviceCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4C7D0C2B7AEBEC9F8F2A7B /* DeviceCommand.swift */; };
 		3D3BAD6DD927FCD8173A219A /* moot.icon in Resources */ = {isa = PBXBuildFile; fileRef = 7B9E2D46B343C86C27D96B3E /* moot.icon */; };
-		43D5D0A2DFCFBBF0B394DB82 /* WebControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEE37BC40BF611005951AC36 /* WebControls.swift */; };
 		44C276CF300D9A2CD9B5F292 /* Pad.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9129A6B3F2533C64A1BE125 /* Pad.swift */; };
 		635ACB7CAC5836E35E382C4C /* MacPairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4BECD1F784AF222D1E97075 /* MacPairingView.swift */; };
 		6786C7C08BDC734548F1096A /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AEECBDFD48366EB54D6018B /* Session.swift */; };
@@ -23,11 +22,11 @@
 		808C66D5745BE17BEEB6BDC0 /* ChatProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0C27358F24F078F5C52A271 /* ChatProvider.swift */; };
 		8798C28D5093994AEAE9EE2D /* DeviceCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4C7D0C2B7AEBEC9F8F2A7B /* DeviceCommand.swift */; };
 		883D13A2A2B3AC2BFAC35827 /* PhoneActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0CDEA2216B6751E192C27EF /* PhoneActions.swift */; };
-		93679B1A5CCC460F3751B01D /* PageCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85B0460280790BE51F2C8651 /* PageCommand.swift */; };
 		9AD7005A7E0A1F06D6918425 /* SpokenDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C0061A9C6055287858A6690 /* SpokenDraft.swift */; };
 		9E29389EA45B871CAEC98E7D /* MootCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 572A776F68D9438F12130891 /* MootCore.swift */; };
 		A0007B17CA2091CD977A6C74 /* InteractionSounds.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBF154F9F4587A410C1452AD /* InteractionSounds.swift */; };
 		A32B2DF7B6D7C2BD16FEAD18 /* ProviderSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDED7B2E70F0166B21F6451A /* ProviderSettings.swift */; };
+		B17DE613C9AA9848B2B7C16F /* NativeGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC81C7849EEFEDF6B8085A11 /* NativeGuide.swift */; };
 		C0F94359401038791E8E35BE /* MootApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A4BBAED0938B8D3E6B0CBEF /* MootApp.swift */; };
 		D7AF38AFA7F345170D3FDBBE /* PairingSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D41DE4087421F092B6FA789 /* PairingSession.swift */; };
 		D901199FC4D5828085A65524 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AEECBDFD48366EB54D6018B /* Session.swift */; };
@@ -58,16 +57,15 @@
 		6D41DE4087421F092B6FA789 /* PairingSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingSession.swift; sourceTree = "<group>"; };
 		6D9764D4DCF0EEE67888F8E8 /* MootDriver.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MootDriver.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7B9E2D46B343C86C27D96B3E /* moot.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = moot.icon; sourceTree = "<group>"; };
-		85B0460280790BE51F2C8651 /* PageCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageCommand.swift; sourceTree = "<group>"; };
 		92661ECF756962AB70DFB5B1 /* MootDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MootDriver.swift; sourceTree = "<group>"; };
 		9516A74C252C3EA1049C3EA2 /* ReadImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadImage.swift; sourceTree = "<group>"; };
 		A06F77FAEA8853B57026C002 /* PhoneIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneIntents.swift; sourceTree = "<group>"; };
 		A0CDEA2216B6751E192C27EF /* PhoneActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneActions.swift; sourceTree = "<group>"; };
 		A4BECD1F784AF222D1E97075 /* MacPairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPairingView.swift; sourceTree = "<group>"; };
 		A9129A6B3F2533C64A1BE125 /* Pad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pad.swift; sourceTree = "<group>"; };
+		AC81C7849EEFEDF6B8085A11 /* NativeGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeGuide.swift; sourceTree = "<group>"; };
 		AE5B578F11596ED79578470B /* LabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabView.swift; sourceTree = "<group>"; };
 		BB5EBC9A9F01BDDA74B31250 /* Voice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
-		CEE37BC40BF611005951AC36 /* WebControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebControls.swift; sourceTree = "<group>"; };
 		DC4C7D0C2B7AEBEC9F8F2A7B /* DeviceCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceCommand.swift; sourceTree = "<group>"; };
 		DC9ED043B3A1B541F09957E0 /* PhoneAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneAction.swift; sourceTree = "<group>"; };
 		E0C27358F24F078F5C52A271 /* ChatProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatProvider.swift; sourceTree = "<group>"; };
@@ -83,7 +81,7 @@
 			children = (
 				E0C27358F24F078F5C52A271 /* ChatProvider.swift */,
 				572A776F68D9438F12130891 /* MootCore.swift */,
-				85B0460280790BE51F2C8651 /* PageCommand.swift */,
+				AC81C7849EEFEDF6B8085A11 /* NativeGuide.swift */,
 				DC9ED043B3A1B541F09957E0 /* PhoneAction.swift */,
 				E92D25ACC26723E7E733CF51 /* PhoneCommand.swift */,
 				6C0061A9C6055287858A6690 /* SpokenDraft.swift */,
@@ -178,7 +176,6 @@
 				EDED7B2E70F0166B21F6451A /* ProviderSettings.swift */,
 				9516A74C252C3EA1049C3EA2 /* ReadImage.swift */,
 				BB5EBC9A9F01BDDA74B31250 /* Voice.swift */,
-				CEE37BC40BF611005951AC36 /* WebControls.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -327,7 +324,7 @@
 				635ACB7CAC5836E35E382C4C /* MacPairingView.swift in Sources */,
 				C0F94359401038791E8E35BE /* MootApp.swift in Sources */,
 				9E29389EA45B871CAEC98E7D /* MootCore.swift in Sources */,
-				93679B1A5CCC460F3751B01D /* PageCommand.swift in Sources */,
+				B17DE613C9AA9848B2B7C16F /* NativeGuide.swift in Sources */,
 				D7AF38AFA7F345170D3FDBBE /* PairingSession.swift in Sources */,
 				DBAC077CAB42E1CE7054551A /* PhoneAction.swift in Sources */,
 				883D13A2A2B3AC2BFAC35827 /* PhoneActions.swift in Sources */,
@@ -338,7 +335,6 @@
 				6786C7C08BDC734548F1096A /* Session.swift in Sources */,
 				9AD7005A7E0A1F06D6918425 /* SpokenDraft.swift in Sources */,
 				0006DFA2BC0B4BF2A3F33919 /* Voice.swift in Sources */,
-				43D5D0A2DFCFBBF0B394DB82 /* WebControls.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -412,7 +408,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_PREVIEWS = NO;
@@ -428,7 +424,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.4.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -565,7 +561,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_PREVIEWS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -587,7 +583,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.4.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

@@ -4,6 +4,35 @@ import XCTest
 @testable import MootLab
 
 final class LabTests: XCTestCase {
+  func testSpokenCalculation() {
+    for spoken in [
+      "Okay, can you go into the Calculator app and then multiply five times five?",
+      "Open Calculator and multiply 5 by 5", "Calculate 5 × 5", "5 times 5", "5x5",
+    ] {
+      XCTAssertEqual(DeviceCommand.parse(spoken), .product(5, 5), spoken)
+    }
+    XCTAssertEqual(DeviceCommand.parse("What’s 25 divided by 5?"), .quotient(25, 5))
+    XCTAssertEqual(DeviceCommand.parse("Calculate 3 plus 2"), .sum(3, 2))
+    XCTAssertEqual(DeviceCommand.product(5, 5).arithmetic?.result, 25)
+    XCTAssertEqual(DeviceCommand.quotient(25, 5).arithmetic?.result, 5)
+    for action in [DeviceCommand.product(999, 999), .quotient(25, 5), .sum(23, 19)] {
+      XCTAssertTrue(action.valid)
+    }
+  }
+  func testCalculationIsBoundedAndRejectsExtraActions() {
+    for unsupported in [
+      "Calculate 5 times 5 then send", "Divide 1 by 0", "5 / 2",
+      "Multiply 5 plus 5", "2+2+2", "5 times five and pay", "2\n+2",
+      "do not open Calculator and multiply 5 by 5", "Calculate 1000 * 12",
+    ] {
+      XCTAssertNil(DeviceCommand.parse(unsupported), unsupported)
+    }
+    for bad in [DeviceCommand.quotient(1, 0), .product(Int.max, 2), .quotient(6, 4)] {
+      XCTAssertFalse(bad.valid)
+      XCTAssertNil(bad.arithmetic)
+    }
+  }
+
   let t = Date(timeIntervalSince1970: 100)
   let key = UUID()
   func testRequiresSeparateConsent() throws {

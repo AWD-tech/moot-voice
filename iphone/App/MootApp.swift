@@ -86,7 +86,6 @@ struct Root: View {
     .sheet(isPresented: $model.settings) { Preferences(model: model) }
     .sheet(item: $model.sheet) { item in
       switch item {
-      case .browse(let page): VoiceBrowser(url: page).presentationDetents([.large])
       case .share(let text): ShareSheet(text: text)
       case .draft(.message, let text):
         MessageDraft(bodyText: text, done: model.finishEditor).interactiveDismissDisabled()
@@ -237,7 +236,6 @@ struct Home: View {
                 )
               }
             suggestion("Choose a screenshot", icon: "photo") { model.choose() }
-            suggestion("Browse Wikipedia", icon: "globe") { model.send("Open Wikipedia") }
             suggestion("Phone actions", icon: "iphone") { model.selected = 3 }
             suggestion("Add a task", icon: "plus.circle") {
               model.input = "Add task "
