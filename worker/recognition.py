@@ -14,6 +14,13 @@ def transcript(raw):
     # only standalone loops, never edit actual words out of a command.
     if re.fullmatch(r'([a-z]{1,3})(?: \1){5,}', key):
         return ''
+    # Partial decodes can join hundreds of syllables into a single word,
+    # sometimes cutting off halfway through the final repetition.
+    compact=key.replace(' ','')
+    if len(compact)>=12 and compact.isalpha():
+        for period in (1,2,3):
+            if len(compact)>=6*period and compact[period:]==compact[:-period]:
+                return ''
     if not key or re.fullmatch(
         r'(?:(?:soft|upbeat|dramatic|background|piano|instrumental|gentle|loud|electronic) )*'
         r'(?:music(?: playing)?|keystrokes|(?:keyboard |mouse |keys? |clock )?(?:clicking|typing|tapping|ticking|clacking)|silence|applause|inaudible|static|thanks for watching|thank you for watching)',

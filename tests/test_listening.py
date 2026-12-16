@@ -69,6 +69,20 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
             listener.add(np.full(640,.0004,dtype='<f4').tobytes(),16000)
         self.assertGreaterEqual(listener.voiced, 2400)
 
+    async def test_joined_syllable_loop_is_speech_only(self):
+        raw = 'Pu' + 'pu' * 249
+        with patch.object(engine, 'emit') as emit, patch.object(self.a, 'start', new_callable=AsyncMock) as send:
+            for loop in (raw, raw + 'p…', 'Pupu pupu ' * 40, 'tri' * 70 + 'tr'):
+                self.a.ear.decode = lambda x: loop
+                await self.a.partial(None, self.a.epoch)
+                await self.a.recognize(None, self.a.epoch)
+            self.assertFalse(any(c.kwargs.get('heard') for c in emit.call_args_list))
+            send.assert_not_awaited()
+            await self.a.handle(dict(op='send', text=raw))
+            send.assert_awaited_once_with(raw)
+            for phrase in ('Pupupu.', 'Type ' + raw, 'Please repeat that.'):
+                self.assertEqual(engine.transcript(phrase), phrase)
+
     def test_isolated_click_does_not_set_the_decoder_gain(self):
         import numpy as np
         from unittest.mock import Mock
