@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Network
 
 /// One connection, one key exchange. Throwing invalidates the connection.
 struct PairingSession {
@@ -170,5 +171,69 @@ struct Scratchpad {
             return .saved(last)
         default: throw PairingSession.Failure.invalid
         }
+    }
+}
+
+
+/// Restrict the optional direct transport to literal IPv4 endpoints.
+/// Shared address space is a routing constraint. Authentication still comes
+/// from PairingSession and the user's comparison on both devices.
+struct TailnetAddress: Equatable {
+    let ip: IPv4Address
+    var text: String { ip.rawValue.map(String.init).joined(separator: ".") }
+
+    init?(_ text: String) {
+        guard text.utf8.count <= 15 else { return nil }
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        let octets = parts.compactMap { UInt8($0) }
+        guard octets.count == 4, octets.map(String.init).joined(separator: ".") == text,
+              let ip = IPv4Address(Data(octets)), Self.contains(ip) else { return nil }
+        self.ip = ip
+    }
+
+    static func contains(_ ip: IPv4Address) -> Bool {
+        let bytes = ip.rawValue
+        return bytes.count == 4 && bytes[0] == 100 && (64...127).contains(bytes[1])
+    }
+
+    static func port(_ input: String) -> NWEndpoint.Port? {
+        guard input.utf8.count <= 5, let value = UInt16(input), value > 0,
+              String(value) == input else { return nil }
+        return NWEndpoint.Port(rawValue: value)
+    }
+
+    func endpoint(_ port: NWEndpoint.Port) -> NWEndpoint {
+        .hostPort(host: .ipv4(ip), port: port)
+    }
+
+    static func peerAllowed(_ endpoint: NWEndpoint?) -> Bool {
+        guard case .hostPort(.ipv4(let peer), let port) = endpoint else { return false }
+        return port != .any && contains(peer)
+    }
+
+    func matches(mac: NWEndpoint?, phone: NWEndpoint?, port: NWEndpoint.Port) -> Bool {
+        guard case .hostPort(.ipv4(let host), let actual) = mac else { return false }
+        return port != .any && actual == port && host.rawValue == ip.rawValue && Self.peerAllowed(phone)
+    }
+
+    static func listenerParameters(bind: TailnetAddress?) -> NWParameters {
+        let params = parameters(tailscale: bind != nil)
+        if let bind { params.requiredLocalEndpoint = bind.endpoint(.any) }
+        else { params.acceptLocalOnly = true }
+        return params
+    }
+
+    static func parameters(tailscale: Bool) -> NWParameters {
+        let params = NWParameters.tcp
+        params.includePeerToPeer = false
+        params.preferNoProxies = true
+        if tailscale {
+            let options = params.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options
+            options?.version = .v4
+        } else {
+            params.prohibitedInterfaceTypes = [.cellular]
+        }
+        return params
     }
 }

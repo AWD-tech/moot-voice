@@ -74,7 +74,7 @@ struct SystemAccessGuide: View {
       }
       Section("Control another app") {
         Text(
-          "Use Settings → Accessibility → Voice Control. Say “Open Calculator”, “Show numbers”, then “Tap” and the number. iOS handles the tap. Check the result in Calculator."
+          "Use Settings → Accessibility → Voice Control. Say “Open Instagram”, “Show numbers”, then “Tap” and the number beside Search. iOS handles the tap. Check the result in Instagram."
         )
         Text(
           "For recurring tasks, use Phone → Add voice command to connect an existing shortcut with an app action. Review it before running."

@@ -11,7 +11,8 @@ struct ControlView: View {
   var body: some View {
     NavigationStack {
       List {
-        TrialSection(session: model.calculator)
+        TrialSection(session: model.calculator, review: model.reviewNavigation)
+        WatchLearnSection(model: model, session: model.calculator)
         NavigationLink {
           SystemAccessGuide()
         } label: {
@@ -24,13 +25,7 @@ struct ControlView: View {
             Label("Speak a request", systemImage: "mic.fill").font(.headline)
           }
           ForEach(
-            [
-              "Open iMessage", "Draft a reply", "Open Instagram", "Search YouTube for piano lessons",
-              "Walking directions to Union Station", "Search Apple Music for Debussy",
-              "Draft message I’m on my way", "Draft event Team lunch",
-              "Remind me to bring my charger", "Search the App Store for GarageBand",
-              "Calculate 23 plus 19", "Open Calculator", "Open example.org", "Open Shortcuts",
-            ], id: \.self
+            SocialExamples.requests, id: \.self
           ) { sample in
             Button {
               model.selected = 0
@@ -52,7 +47,7 @@ struct ControlView: View {
           Text(
             "Turn on Voice Control in Settings → Accessibility. Then speak directly to your iPhone."
           )
-          Text("“Open Clock” → “Tap Stopwatch”")
+          Text("“Open Instagram” → “Tap Search”")
           Text("“Show numbers” → “Tap” and the number")
           Text("“Show grid” for an unlabeled target")
           Text("Apple Voice Control handles taps outside Moot. Moot cannot see or verify them.")
@@ -162,6 +157,7 @@ struct ControlView: View {
 
 struct MessageDraft: UIViewControllerRepresentable {
   let bodyText: String
+  var recipient: String? = nil
   let done: (String) -> Void
   final class Delegate: NSObject, MFMessageComposeViewControllerDelegate {
     let done: (String) -> Void
@@ -179,6 +175,7 @@ struct MessageDraft: UIViewControllerRepresentable {
   func makeUIViewController(context: Context) -> MFMessageComposeViewController {
     let editor = MFMessageComposeViewController()
     editor.messageComposeDelegate = context.coordinator
+    if let recipient { editor.recipients = [recipient] }
     editor.body = bodyText
     return editor
   }
@@ -230,7 +227,7 @@ struct SpeakDecision: View {
         if voice.listening { voice.finish() } else { listen() }
       } label: {
         Label(
-          voice.listening ? "Say “Run once” or “Cancel”" : "Speak confirmation",
+          voice.listening ? (item.action.isMessageSend ? "Say “Send now” or “Cancel”" : "Say “Run once” or “Cancel”") : "Speak confirmation",
           systemImage: voice.listening ? "waveform" : "mic")
       }.frame(minHeight: 44)
       if case .translation = item.action {
@@ -247,7 +244,12 @@ struct SpeakDecision: View {
     }
     .task(id: item.id) {
       if model.spokenReview == item.id {
-        if case .translation(let translation) = item.action, model.aloud {
+        if let words = item.action.messageReadback, model.aloud {
+          voice.speak(words, rate: Float(model.speed))
+          while !Task.isCancelled && voice.speaking && Date().timeIntervalSince(item.issued) < 40 {
+            try? await Task.sleep(for: .milliseconds(100))
+          }
+        } else if case .translation(let translation) = item.action, model.aloud {
           voice.speak(
             "Translate into " + translation.language + " with " + translation.binding.name + ". "
               + translation.source + ". Confirm, cancel or change the language after I finish.", rate: Float(model.speed))
@@ -269,12 +271,12 @@ struct SpeakDecision: View {
     }
   }
   private func listen() {
-    guard phase == .active, model.offer?.id == item.id else { return }
+    guard phase == .active, !voice.speaking, model.offer?.id == item.id else { return }
     feedback = ""
     voice.onText = { text in
-      guard phase == .active, model.offer?.id == item.id else { return }
+      guard phase == .active, !voice.speaking, model.offer?.id == item.id else { return }
       if !model.decide(text, id: item.id) {
-        feedback = "No action taken. Say only “Run once” or “Cancel”."
+        feedback = item.action.isMessageSend ? "No action taken. Say “Send now” or “Cancel”." : "No action taken. Say only “Run once” or “Cancel”."
       }
     }
     voice.toggle(requireFinal: true)

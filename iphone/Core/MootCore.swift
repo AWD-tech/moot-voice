@@ -135,6 +135,8 @@ enum External: Equatable {
   case writeReply(ChatRequest)
   case shareReply(String)
   case destination(PhoneCommand)
+  case addressed(DirectMessage)
+  case sendViaShortcut(DirectMessage)
   case share(String)
   case maps(String)
   case event
@@ -145,6 +147,8 @@ enum External: Equatable {
     case .chat: "Send question?"
     case .writeReply: "Ask for a draft?"
     case .shareReply: "Choose a sharing app?"
+    case .addressed: "Open Messages draft?"
+    case .sendViaShortcut: "Send via Shortcut"
     case .destination(let action): action.title
     case .phone(let action): action.title
     case .share: "Open the share sheet for this note?"
@@ -158,6 +162,9 @@ enum External: Equatable {
     case .translation(let request): request.detail
     case .chat(let question), .writeReply(let question): question.detail
     case .shareReply(let body): "\(body)\n\nChoose the app and recipient yourself. Moot will not send or post."
+    case .addressed(let message): message.detail
+    case .sendViaShortcut(let m):
+      "To " + m.name + " · " + m.number + "\n\n" + m.body + "\n\nMoot will give this number and message to “Moot Send Message”. The shortcut can send immediately. Check the recipient."
     case .destination(let action): action.detail
     case .phone(let action): action.detail
     case .share(let value), .maps(let value), .replace(let value): value

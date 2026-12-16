@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor final class Assistant: ObservableObject {
   private let phone = PhoneActions()
   let calculator = CalculatorSession()
+  @Published var learning = WatchLearn<LearnedStep>()
   private var calculatorResult: String?
   @Published var deviceRequest: DeviceCommand?
   @AppStorage("chatProvider") private var savedProvider = ""
@@ -132,6 +133,7 @@ import SwiftUI
   @Published private(set) var capture = SpokenDraft()
   private var away = false
   func startDraft() {
+    stopHandsFree()
     guard input.isEmpty else {
       reply("Send or clear your draft first.", read: false)
       return
@@ -157,7 +159,10 @@ import SwiftUI
     presentDraft()
   }
   func protect() {
+    stopHandsFree()
     calculator.suspendPairing()
+    learning.discard()
+    clearDirectMessage()
     replyDraft = nil
     calculatorResult = nil
     cancel()
@@ -198,6 +203,7 @@ import SwiftUI
     return UUID(uuidString: args[i + 1]) != nil
   }
   private(set) var spokenReview: UUID?
+  @AppStorage("useSendShortcut") var useSendShortcut = false
   @AppStorage("voiceReview") var voiceReview = false
   @Published var input = ""
   @Published var answer = "How can I help?"
@@ -215,6 +221,11 @@ import SwiftUI
   func didCloseReview() {
     guard let pending = approvedSheet else { return }
     approvedSheet = nil
+    if case .addressed(let message) = pending {
+      guard !away, UIApplication.shared.applicationState == .active, LocalContacts.scope() == message.limited
+      else { return }
+    }
+    if case .event = pending { learning.record(.calendar) }
     sheet = pending
   }
   @Published var selected = 0
@@ -223,6 +234,7 @@ import SwiftUI
     case share(String)
     case event
     case draft(PhoneCommand.Draft, String)
+    case addressed(DirectMessage)
     var id: Int {
       if case .event = self { return 1 }
       return 0
@@ -242,6 +254,7 @@ import SwiftUI
     var board: Board
     var note: String
     var bindings: [ShortcutBinding]?
+    var routines: [LearnedRoutine<LearnedStep>]?
   }
   private var file: URL { URL.applicationSupportDirectory.appending(path: "MootWork.json") }
   private let persist: Bool
@@ -266,6 +279,7 @@ import SwiftUI
         board.restore()
         note = state.note
         bindings = state.bindings ?? []
+        learning = WatchLearn(saved: state.routines ?? [])
       } catch { saveWarning = true }
     }
     voice.onText = { [weak self] text in
@@ -276,7 +290,13 @@ import SwiftUI
         return
       }
       guard !self.away else { return }
-      self.send(text)
+      if self.handsFree {
+        guard let command = WakePhrase.command(text) else { return }
+        if command == "stop" { self.stopHandsFree(); self.cancel(); self.answer = "Stopped."; return }
+        self.send(command, spoken: true)
+      } else {
+        self.send(text, spoken: true)
+      }
       if self.voiceReview {
         self.spokenReview = self.offer?.id
         self.calculator.markReviewSpoken()
@@ -289,7 +309,8 @@ import SwiftUI
     do {
       try FileManager.default.createDirectory(
         at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-      let data = try JSONEncoder().encode(Save(board: board, note: note, bindings: bindings))
+      let data = try JSONEncoder().encode(
+        Save(board: board, note: note, bindings: bindings, routines: learning.saved))
       try data.write(to: file, options: [.atomic, .completeFileProtection])
     } catch { saveWarning = true }
   }
@@ -336,8 +357,13 @@ import SwiftUI
   }
   private var answerFromImage = false
   func background() {
+    stopHandsFree()
     away = true
+    clearDirectMessage()
     calculator.pauseChecks()
+    // A verified launch may finish after the other app comes forward. Its
+    // original session token is the only thing eligible to add that step.
+    if !calculator.running { learning.stop() }
     replyDraft = nil
     forgetSource()
     if !capture.leave(recording: voice.capturing) { cancelLocal() }
@@ -347,7 +373,47 @@ import SwiftUI
     lastSpoken = ""
     previous = []
   }
+  // User-initiated, foreground only. Never resurrect after a lock or interruption.
+  @Published private(set) var handsFree = false
+  private var listeningLoop: Task<Void, Never>?
+  func stopHandsFree() {
+    guard handsFree else { return }
+    handsFree = false
+    listeningLoop?.cancel()
+    listeningLoop = nil
+    voice.stop()
+  }
+  func startHandsFree() {
+    guard !handsFree, !away, selected == 0, !capture.armed, offer == nil,
+      sheet == nil, !busy, !waitingForShortcut, input.isEmpty, !voice.listening, !voice.speaking,
+      UIApplication.shared.applicationState == .active else { return }
+    handsFree = true
+    request = ""
+    voice.stop()
+    answer = "Say “Hey Moot” before each request. Say “Stop listening” to end."
+    listeningLoop = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(700))
+        guard let self, self.handsFree, !Task.isCancelled else { return }
+        guard !self.away, self.selected == 0, self.input.isEmpty, !self.capture.armed,
+          self.sheet == nil, !self.settings, !self.picker, self.offer == nil, self.calculator.pendingReview == nil,
+          !self.waitingForShortcut, UIApplication.shared.applicationState == .active else {
+          self.stopHandsFree()
+          return
+        }
+        guard !self.busy, !self.calculator.running, !self.voice.speaking, !self.voice.listening else { continue }
+        guard ["", "Listening timed out.", "I didn’t hear a request."].contains(self.voice.status) else {
+          let explanation = self.voice.status
+          self.stopHandsFree()
+          self.answer = explanation
+          return
+        }
+        self.voice.toggle(requireFinal: true, continuous: true)
+      }
+    }
+  }
   func talk() {
+    if handsFree { stopHandsFree(); answer = "Stopped listening."; return }
     if voice.listening {
       voice.finish()
       return
@@ -362,14 +428,25 @@ import SwiftUI
     lastSpoken = read ? text : ""
     if read && (aloud || force) { voice.speak(text, rate: Float(speed)) }
   }
-  func send(_ raw: String) {
+  func send(_ raw: String, spoken: Bool = false, allowSendShortcut: Bool = true) {
+    if !spoken { stopHandsFree() }
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
+    if learning.session != nil && ["stop watching", "stop learning"].contains(ShortcutBinding.normalize(text)) {
+      stopWatching()
+      return
+    }
     let source = recentTranslation?.text(at: Date())
     let draftCommand = ReplyDraft.parse(text, editing: replyDraft != nil)
     cancel()
     input = ""
     selected = 0
+    if let direct = DirectMessage.parse(text) {
+      replyDraft = nil
+      request = "Messages draft"
+      lookUpContact(direct, spoken: spoken && voiceReview, allowSendShortcut: allowSendShortcut)
+      return
+    }
     request = text
     if text.count > 2000 {
       reply("Use a shorter request.")
@@ -379,6 +456,7 @@ import SwiftUI
       request = "Reply draft"
       switch draftCommand {
       case .edit:
+        if replyDraft == nil { learning.record(.reply) }
         replyDraft = replyDraft ?? ReplyDraft()
         reply("Paste or dictate the message to answer. I can’t read an unseen conversation.", read: false)
       case .suggest(let source):
@@ -430,19 +508,11 @@ import SwiftUI
         deviceRequest = action
         selected = 3
       } else if action.app != .calculator && calculator.available {
-        calculator.review(action) { [weak self] message in
-          guard let self else { return }
-          if self.away { self.calculatorResult = message }
-          else { self.reply(message, read: false) }
-        }
-        if calculator.pendingReview != nil {
-          reply("Review the request in Phone.", read: false)
-          selected = 3
-        }
+        reviewNavigation(action)
       } else if action.app == .calculator && calculator.available &&
           text.localizedCaseInsensitiveContains("calculator") {
         busy = true
-        reply("Opening Calculator.")
+        reply("Checking Calculator…", read: false)
         calculator.perform(action) { [weak self] message in
           guard let self else { return }
           self.busy = false
@@ -479,6 +549,7 @@ import SwiftUI
     switch command {
     case .stop:
       calculator.cancel()
+      learning.stop()
       voice.cue(.stop)
       reply("Stopped.", read: false)
     case .slower, .faster:
@@ -495,6 +566,7 @@ import SwiftUI
         return
       }
       save()
+      learning.record(.newTask)
       reply(board.items.last?.state == .active ? "Task started." : "Task queued.")
     case .pause:
       guard board.active != nil else {
@@ -521,6 +593,7 @@ import SwiftUI
       save()
       reply(board.active.map { "Next up, \($0.title)." } ?? "Task finished.")
     case .list:
+      learning.record(.tasks)
       reply(
         board.items.isEmpty
           ? "No tasks yet."
@@ -540,6 +613,7 @@ import SwiftUI
         reply("That note is full.")
         return
       }
+      learning.record(.appendNote)
       note += (note.isEmpty ? "" : "\n") + value
       save()
       reply(saveWarning ? "Note is in memory only." : "Note updated.")
@@ -574,6 +648,104 @@ import SwiftUI
     case .conversation(let question): converse(question)
     }
   }
+  func startWatching() {
+    guard !away, !supervised, learning.canStart, !busy, !waitingForShortcut,
+      calculator.pendingReview == nil, !calculator.running else { return }
+    cancel()
+    learning.start()
+    selected = 0
+    reply("Watching supported actions in Moot. Choose Stop & review when you’re done.", read: false)
+  }
+
+  func stopWatching() {
+    guard learning.session != nil else { return }
+    cancel()
+    learning.stop()
+    selected = 3
+    reply("Review your steps in Phone.", read: false)
+  }
+
+  func reviewNavigation(_ command: DeviceCommand) {
+    let ticket = learning.session
+    calculator.review(command, verified: { [weak self] in
+      switch command {
+      case .show(let app): self?.learning.verified(.show(app), for: ticket)
+      case .clock(let page): self?.learning.verified(.clock(page), for: ticket)
+      default: break
+      }
+    }) { [weak self] message in
+      guard let self else { return }
+      if self.away { self.calculatorResult = message }
+      else { self.reply(message, read: false) }
+    }
+    if calculator.pendingReview != nil {
+      reply("Review the request in Phone.", read: false)
+      selected = 3
+    }
+  }
+
+  // Typed steps never re-enter the phrase router. A shortcut with the same
+  // name cannot replace the step, and a tap cannot run the rest of a routine.
+  func repeatStep(_ routine: LearnedRoutine<LearnedStep>, at index: Int) {
+    guard !away, !supervised, learning.idle, learning.saved.contains(routine),
+      routine.steps.indices.contains(index), !busy, !waitingForShortcut, offer == nil,
+      sheet == nil, !calculator.running, calculator.pendingReview == nil else { return }
+    cancel()
+    let step = routine.steps[index]
+    if let navigation = step.navigation {
+      guard calculator.available else {
+        selected = 0
+        reply(calculator.connectionIssue ?? "Pair App Control in Phone to open this app.", read: false)
+        return
+      }
+      reviewNavigation(navigation)
+      return
+    }
+    selected = 0
+    switch step {
+    case .tasks: selected = 1
+    case .reply:
+      replyDraft = replyDraft ?? ReplyDraft()
+      reply("Enter the message to answer.", read: false)
+    case .calendar: review(.event)
+    case .newTask, .appendNote:
+      guard input.isEmpty else { reply("Finish your current draft first.", read: false); return }
+      input = step == .newTask ? "Add task " : "Add to note "
+      reply("Add your text before submitting.", read: false)
+    case .show, .clock: break
+    }
+  }
+
+  func clearDirectMessage() {
+    if case .addressed = offer?.action { cancelLocal() }
+    if case .sendViaShortcut = offer?.action { cancelLocal() }
+    if case .addressed = approvedSheet { approvedSheet = nil }
+    if case .addressed = sheet { sheet = nil }
+  }
+
+  private func lookUpContact(_ direct: DirectMessage.Request, spoken: Bool, allowSendShortcut: Bool) {
+    guard case .draft = direct, !away, UIApplication.shared.applicationState == .active else {
+      reply("Try “Text Alex saying I’ll be there” with a short message and no codes.", read: false)
+      return
+    }
+    let token = generation
+    busy = true
+    reply("Checking allowed contacts on this iPhone…", read: false)
+    work = Task { [weak self] in
+      guard !Task.isCancelled else { return }
+      let match = try? await LocalContacts.resolve(direct)
+      guard let self, self.generation == token, !Task.isCancelled else { return }
+      self.busy = false
+      guard !self.away, UIApplication.shared.applicationState == .active else { return }
+      guard let match, LocalContacts.scope() == match.limited else {
+        self.reply("Allow access to the contact and use one exact name with one phone number. Or say “Draft message” followed by your text.", read: false)
+        return
+      }
+      self.review(allowSendShortcut && match.sendRequested && self.useSendShortcut ? .sendViaShortcut(match) : .addressed(match))
+      if spoken && self.voiceReview { self.spokenReview = self.offer?.id }
+    }
+  }
+
   private func review(_ action: External) {
     reply("Review this request before continuing.", read: false)
     offer = Approval(action: action, revision: revision, issued: Date())
@@ -582,6 +754,16 @@ import SwiftUI
   /// different language, but always needs its own fresh review.
   func decide(_ text: String, id: UUID) -> Bool {
     guard let item = offer, item.id == id else { return false }
+    if item.action.isMessageSend {
+      guard let approved = MessageHandoff.decision(text) else { return false }
+      if approved { confirm(id) } else { cancel(); reply("Cancelled.", read: false) }
+      return true
+    }
+    if case .addressed = item.action {
+      guard let approved = CalculatorSession.voiceDecision(text) else { return false }
+      if approved { confirm(id) } else { cancel(); reply("Cancelled.", read: false) }
+      return true
+    }
     switch ShortcutBinding.normalize(text) {
     case "run once": confirm(id)
     case "cancel", "stop", "never mind", "nevermind":
@@ -626,6 +808,22 @@ import SwiftUI
       }
       approvedSheet = .share(body)
       reply("Choose where to share your draft.", read: false)
+    case .sendViaShortcut(let message):
+      guard useSendShortcut, !away, UIApplication.shared.applicationState == .active,
+        LocalContacts.scope() == message.limited, let url = MessageHandoff.url(message)
+      else { reply("Check Contacts and your shortcut. Nothing was sent.", read: false); return }
+      reply("Requesting Shortcuts. Check Messages before retrying.", read: false)
+      openShortcut(url) { [weak self] opened in
+        guard let self, !self.away, self.offer == nil,
+          self.answer == "Requesting Shortcuts. Check Messages before retrying." else { return }
+        self.reply(opened ? "Shortcuts opened. Check Messages for the result." : "Couldn’t open Shortcuts.", read: false)
+      }
+    case .addressed(let message):
+      guard !away, UIApplication.shared.applicationState == .active,
+        LocalContacts.scope() == message.limited, MFMessageComposeViewController.canSendText()
+      else { reply("Check Contacts and Messages before trying again.", read: false); return }
+      approvedSheet = .addressed(message)
+      reply("Check the recipient and press Send yourself in Messages.", read: false)
     case .destination(let destination):
       if case .draft(let kind, let text) = destination {
         if kind == .message, let draft = replyDraft, draft.body != text {

@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 /// Exercises the same protocol and note storage as both apps. This executable
 /// doesn't link the view or transport, open sockets, or inspect running apps.
@@ -151,11 +152,54 @@ struct PairingTests {
         }
     }
 
+    static func testTailscalePolicy() throws {
+        for text in ["100.64.0.0", "100.100.2.8", "100.127.255.255"] {
+            try check(TailnetAddress(text)?.text == text, "Canonical address")
+        }
+        for text in ["", "0.0.0.0", "127.0.0.1", "100.63.255.255", "100.128.0.0",
+                     "100.64.0.256", "100.064.0.1", "100.64.0.+1", "100.64.0", "100.64.0.1:123",
+                     " 100.64.0.1", "100.64.0.1\n", "::ffff:100.64.0.1", "100.64.0.1%utun0",
+                     "192.168.1.1", "mac.local", "https://100.64.0.1"] {
+            try check(TailnetAddress(text) == nil, "Unsupported address accepted")
+        }
+        for text in ["1", "55000", "65535"] {
+            try check(TailnetAddress.port(text)?.rawValue == UInt16(text), "Valid port")
+        }
+        for text in ["", "0", "65536", "-1", "+1", " 42", "042", "80\n", "http"] {
+            try check(TailnetAddress.port(text) == nil, "Invalid port accepted")
+        }
+        guard let address = TailnetAddress("100.104.3.1"), let phone = TailnetAddress("100.74.2.9")
+        else { throw TestError.failed("Literal addresses") }
+        let destination = address.endpoint(52000)
+        let source = phone.endpoint(55000)
+        try check(address.matches(mac: destination, phone: source, port: 52000), "Matching endpoints")
+        try check(!address.matches(mac: source, phone: destination, port: 52000), "Different Mac")
+        try check(!address.matches(mac: destination, phone: source, port: 52001), "Different port")
+        try check(!address.matches(mac: nil, phone: source, port: 52000), "Missing Mac address")
+        for peer: NWEndpoint? in [nil, .hostPort(host: "192.168.1.2", port: 91),
+                                  .hostPort(host: .name("100.64.0.1", nil), port: 91),
+                                  .hostPort(host: .ipv6(.loopback), port: 91), phone.endpoint(.any)] {
+            try check(!address.matches(mac: destination, phone: peer, port: 52000), "Invalid peer")
+        }
+        // Configuration only. Never create a listener, connection or browser.
+        let local = TailnetAddress.listenerParameters(bind: nil)
+        try check(local.acceptLocalOnly && local.prohibitedInterfaceTypes?.contains(.cellular) == true, "Local default")
+        let listener = TailnetAddress.listenerParameters(bind: address)
+        try check(listener.requiredLocalEndpoint == address.endpoint(.any), "Scoped, system-assigned port")
+        try check(!listener.acceptLocalOnly && !listener.includePeerToPeer, "Explicit tunnel mode")
+        let client = TailnetAddress.parameters(tailscale: true)
+        try check(client.prohibitedInterfaceTypes?.contains(.cellular) != true && !client.includePeerToPeer,
+                  "Cellular only for the selected transport")
+        try check(TailnetAddress.parameters(tailscale: false).prohibitedInterfaceTypes?.contains(.cellular) == true,
+                  "Never carry Tailscale settings into local mode")
+    }
+
     static func main() throws {
         try testPairing()
         try testEncryptionAndOrdering()
         try testRequests()
         try testFrames()
-        print("Passed 4 offline suites covering pairing, encryption, requests and framing.")
+        try testTailscalePolicy()
+        print("Passed 5 offline suites covering pairing, encryption, requests, framing and Tailscale policy.")
     }
 }

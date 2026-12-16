@@ -11,11 +11,13 @@ bash iphone/MacPeer/build.sh
 xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios18.0 -typecheck iphone/Pairing/*.swift
 ```
 
-The build script runs four offline suites, compiles a sandboxed app for the current Mac, signs it locally and verifies the signature. Find the result at `iphone/MacPeer/.build/Moot Mac Peer.app`. This development build has no distribution signature or notarization. A rebuild may trigger a fresh local network permission prompt.
+The build script runs five offline suites, compiles a sandboxed app for the current Mac, signs it locally and verifies the signature. Find the result at `iphone/MacPeer/.build/Moot Mac Peer.app`. This development build has no distribution signature or notarization. A rebuild may trigger a fresh local network permission prompt.
 
-The offline executable exercises the real pairing protocol, message encryption, note storage and frame limits. It substitutes a fixed app name for the Mac lookup. It never starts a GUI or a listener. Discovery, permission prompts and phone-to-Mac communication need a separate device trial.
+The offline executable exercises the real pairing protocol, message encryption, note storage and frame limits. It also checks Tailscale addresses, ports and transport policies. It substitutes a fixed app name for the Mac lookup. It never starts a GUI or a listener. Discovery, permission prompts and phone-to-Mac communication need a separate device trial.
 
-## Connect
+## Connect on the local network
+
+This is the default. Discovery and local connections exclude cellular.
 
 1. Put both devices on the same trusted local network. Open **Moot Mac Peer** and click **Start pairing**.
 2. In the iPhone app, open the Mac companion and tap **Find a Mac**. Allow local network access on both devices if prompted.
@@ -26,6 +28,19 @@ The offline executable exercises the real pairing protocol, message encryption, 
 7. Disconnect on either device. Confirm the notes disappear and a new connection requires approval again.
 
 The scratchpad holds 12 single-line notes of up to 240 characters each. Notes live in this window for the session. Save anything important elsewhere before disconnecting. The phone does not retry an unanswered request.
+
+## Optional Tailscale connection
+
+This option connects **Moot Mac Peer** to the iPhone **Mac** tab. It has the same two capabilities as local pairing. You can check the frontmost Mac app name and add a temporary note. It does not expose Moot Trial, change the phone’s loopback-only App Control service, start a test runner, route voice commands or provide remote desktop control.
+
+1. Use two trusted devices already connected to the same tailnet. Keep both screens available. Moot does not install, configure or sign in to Tailscale. Your existing network policy must allow the connection.
+2. On the Mac, choose **Tailscale**, enter this Mac’s Tailscale IPv4 address and click **Start Tailscale pairing**. Use the address assigned to an active point-to-point interface. Moot requests a listener bound to that single address with an operating-system-assigned port. The window shows the address and port together.
+3. On the phone, choose **Mac → Tailscale**. Copy the address and port into their separate fields and tap **Connect over Tailscale**. Cellular data may be used. There is no Bonjour discovery or automatic fallback to the local network in this mode.
+4. Compare all eight digits in person on both screens. If they match and you initiated pairing, choose **The codes match** on both devices. Disconnect when finished. For a new session, use the newly displayed port.
+
+Only literal IPv4 addresses from `100.64.0.0` through `100.127.255.255` and decimal ports from 1 through 65535 are accepted. DNS names, URLs and IPv6 addresses are rejected. Both endpoints must be in that range and the Mac address and port must match the selected destination before key exchange. If the path changes to an invalid endpoint, the session closes. Shared address space alone cannot prove Tailscale membership or identity. Verify the codes even when both devices show a Tailscale connection.
+
+The offline checks inspect network parameters and synthetic endpoints. They do not start a listener or prove connectivity over Wi-Fi or cellular. A live two-device trial is still required.
 
 ## Integration
 
@@ -42,8 +57,8 @@ The Mac target also includes `MootMacPeer.swift`, `Info.plist` and the sandbox e
 
 ## Session limits and review
 
-- Discovery starts after a button press. The Mac advertises a randomly named Bonjour service and accepts one [local-link connection](https://developer.apple.com/documentation/network/nwparameters/acceptlocalonly). Listening and browsing end when a peer connects. No external server or stored pairing credential is used.
-- Discovery expires after two minutes. Connection setup has 20 seconds and the code check has 90 seconds. An approved session lasts up to ten minutes. Leaving the pairing view, backgrounding the phone app, Mac sleep or user switching ends it. Unanswered requests end the session after 15 seconds.
+- Pairing starts after a button press. In local mode, the Mac advertises a randomly named Bonjour service and accepts one [local-link connection](https://developer.apple.com/documentation/network/nwparameters/acceptlocalonly). Listening and browsing end when a peer connects. No external server or stored pairing credential is used.
+- Discovery or waiting for a direct connection expires after two minutes. Connection setup has 20 seconds and the code check has 90 seconds. An approved session lasts up to ten minutes. Leaving the pairing view, backgrounding the phone app, Mac sleep or user switching ends it. Unanswered requests end the session after 15 seconds.
 - The TCP handshake exchanges SHA-256 commitments followed by ephemeral Curve25519 public keys. Both sides derive independent send, receive and comparison keys with HKDF-SHA256. Approvals, requests and responses are encrypted with ChaChaPoly. Each direction authenticates a packet counter. Invalid frames, tampering, replay and unexpected messages close the connection.
-- The comparison code is the identity check. A service name alone cannot authenticate a Mac. Discovery names and public handshake data are visible on the network. Compare the codes on devices you can see. The pairing design uses [CryptoKit](https://developer.apple.com/documentation/cryptokit) and has not had an independent security audit.
+- The comparison code is the identity check. A service name or IP address alone cannot authenticate a Mac. Discovery names and public handshake data are visible on the network. Compare the codes on devices you can see. The pairing design uses [CryptoKit](https://developer.apple.com/documentation/cryptokit) and has not had an independent security audit.
 - A paired phone can request the frontmost app name throughout the session. Pair only with a trusted phone. Messages have a fixed set of operations. Note text is displayed verbatim and cannot run commands or change another app.

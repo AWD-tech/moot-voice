@@ -1,5 +1,6 @@
 import AVFoundation
 import Speech
+import Synchronization
 import SwiftUI
 
 enum ReplyVoice: String, CaseIterable {
@@ -143,6 +144,7 @@ enum WoofText {
   private var request: SFSpeechAudioBufferRecognitionRequest?
   private var debounce: Task<Void, Never>?
   private var deadline: Task<Void, Never>?
+  private var inputCheck: Task<Void, Never>?
   private var tapped = false
   private var requireFinal = false
   private var generation = UUID()
@@ -151,19 +153,35 @@ enum WoofText {
   private var playback: Task<Void, Never>?
   private var waitingForClip: CheckedContinuation<Void, Never>?
   private let cues = InteractionSounds()
+  private var interruption: NSObjectProtocol?
   var onText: ((String) -> Void)?
-  override init() {
-    super.init()
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(interrupted),
-      name: AVAudioSession.interruptionNotification, object: nil)
+
+  deinit {
+    if let interruption { NotificationCenter.default.removeObserver(interruption) }
   }
-  @objc private func interrupted() {
-    stop()
-    status = "Audio interrupted. Tap the mic to resume."
+
+  private func observeInterruptions() {
+    // Scope delivery to one turn. An old notification can already be waiting
+    // on the main queue when the user starts a new recording or reply.
+    let token = generation
+    interruption = NotificationCenter.default.addObserver(
+      forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+    ) { [weak self] notice in
+      guard let type = notice.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+        type == AVAudioSession.InterruptionType.began.rawValue else { return }
+      MainActor.assumeIsolated {
+        guard let self, self.generation == token, self.listening || self.speaking else { return }
+        let recording = self.listening
+        self.stop()
+        self.status = recording ? "Recording interrupted. Tap the mic to try again."
+          : "Playback interrupted. Read the reply on screen."
+      }
+    }
   }
   func cue(_ sound: InteractionSounds.Cue) { cues.play(sound) }
   private func endCapture() {
+    inputCheck?.cancel()
+    inputCheck = nil
     if tapped {
       engine.inputNode.removeTap(onBus: 0)
       tapped = false
@@ -177,6 +195,10 @@ enum WoofText {
   }
   func stop() {
     generation = UUID()
+    if let interruption {
+      NotificationCenter.default.removeObserver(interruption)
+      self.interruption = nil
+    }
     requireFinal = false
     debounce?.cancel()
     deadline?.cancel()
@@ -221,7 +243,7 @@ enum WoofText {
     cue(.muted)
     if !value.isEmpty { onText?(value) } else { status = "I didn’t hear a request." }
   }
-  func toggle(requireFinal: Bool = false) {
+  func toggle(requireFinal: Bool = false, continuous: Bool = false) {
     if listening {
       finish()
       return
@@ -251,17 +273,19 @@ enum WoofText {
       }
       do {
         let session = AVAudioSession.sharedInstance()
+        observeInterruptions()
         try session.setCategory(
           .playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try session.setActive(true)
-        cue(.listening)
+        if !continuous { cue(.listening) }
         try await Task.sleep(for: .milliseconds(240))
         guard token == generation else { return }
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.requiresOnDeviceRecognition = true
         req.shouldReportPartialResults = true
         req.contextualStrings = [
-          "Moot", "read my note", "list tasks", "read screenshot", "stop", "run once", "cancel",
+          "Moot", "Hey Moot", "Instagram", "YouTube", "Pinterest", "GitHub", "Reddit",
+          "Discord", "Twitch", "stop listening", "read my note", "list tasks", "read screenshot", "stop", "run once", "cancel",
           "run shortcut", "walking directions", "translate", "now in",
         ]
         request = req
@@ -272,7 +296,16 @@ enum WoofText {
           status = "No microphone input."
           return
         }
+        // A running engine alone is insufficient. During iPhone Mirroring,
+        // iOS can block the microphone while leaving the engine running.
+        let receivedSignal = Atomic<Bool>(false)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+          if !receivedSignal.load(ordering: .relaxed), buffer.frameLength > 0 {
+            let first = buffer.floatChannelData?[0]
+            if first == nil || (0..<min(128, Int(buffer.frameLength))).contains(where: { first?[$0] != 0 }) {
+              receivedSignal.store(true, ordering: .relaxed)
+            }
+          }
           req.append(buffer)
         }
         tapped = true
@@ -306,6 +339,13 @@ enum WoofText {
         }
         engine.prepare()
         try engine.start()
+        inputCheck = Task { [weak self] in
+          do { try await Task.sleep(for: .seconds(4)) } catch { return }
+          guard let self, self.generation == token, self.tapped, self.interim.isEmpty,
+                !receivedSignal.load(ordering: .relaxed) else { return }
+          self.stop()
+          self.status = "No microphone signal. End iPhone Mirroring or check the microphone, then try again."
+        }
         #if os(iOS) && !targetEnvironment(macCatalyst)
           listeningActivity.start()
         #endif
@@ -335,6 +375,7 @@ enum WoofText {
     let voice = replyVoice
     let token = generation
     speakingVoice = voice
+    observeInterruptions()
     playback = Task { [weak self] in
       do {
         try Task.checkCancellation()

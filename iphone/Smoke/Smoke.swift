@@ -12,10 +12,12 @@ import UIKit
       try coldStart(phase)
       return
     }
+    try shortcutHandoff()
     standaloneRequests()
     try translationDemo()
     appControlDecisions()
     replyDraftDemo()
+    try watchLearnDemo()
     let model = Assistant(persist: false)
     model.aloud = false
     model.provider = .off
@@ -175,6 +177,9 @@ import UIKit
     precondition(!model.supervised && !model.saveWarning)
     if phase == "write" {
       precondition(model.note.isEmpty && model.board.items.isEmpty && model.bindings.isEmpty)
+      model.learning.preview([.tasks, .clock(.stopwatch)])
+      precondition(model.learning.save())
+      model.save()
       model.send("Note Cobalt Lantern")
       model.send("New task Copper Meadow")
       model.send("Queue Second task")
@@ -184,6 +189,7 @@ import UIKit
       return
     }
     precondition(phase == "read")
+    precondition(model.learning.idle && model.learning.saved.map(\.steps) == [[.tasks, .clock(.stopwatch)]])
     precondition(model.note == "Cobalt Lantern")
     precondition(model.board.items.map(\.state) == [.paused, .queued])
     precondition(model.bindings.count == 1 && model.offer == nil && model.deviceRequest == nil)
@@ -207,7 +213,9 @@ import UIKit
     model.provider = .off
     model.voiceReview = true
     precondition(!model.supervised)
+    var checked = 0
     func check(_ phrase: String, answer: String? = nil, review: External? = nil) {
+      checked += 1
       for spoken in [false, true] {
         if spoken { model.voice.onText?(phrase) } else { model.send(phrase) }
         precondition(model.request == phrase, phrase)
@@ -220,6 +228,14 @@ import UIKit
           model.foreground()
           precondition(model.offer == nil && !model.decide("Run once", id: pending.id), phrase)
         }
+      }
+    }
+    for phrase in SocialExamples.requests {
+      if let destination = PhoneCommand.parse(phrase) {
+        precondition(destination.requiresInstalledApp)
+        check(phrase, review: .destination(destination))
+      } else {
+        check(phrase, answer: "pair App Control")
       }
     }
     check("Five times five", answer: "5 × 5 = 25")
@@ -255,7 +271,7 @@ import UIKit
     precondition(model.addBinding(phrase: "Open Calculator", name: "My Calculator"))
     check("Open Calculator", review: .phone(.shortcut(name: "My Calculator", input: nil)))
     model.voiceReview = false
-    print("Passed 20 standalone request cases via typed and injected transcripts. External actions stopped at review.")
+    print("Passed \(checked) standalone request cases via typed and injected transcripts. External actions stopped at review.")
   }
 
   static func appControlDecisions() {
@@ -379,6 +395,61 @@ import UIKit
     print("Passed injected reply drafts, reviews, editing, forged callbacks, inert provider text and lock.")
   }
 
+  /// Exercise the ordinary Assistant router without a helper, provider or phone.
+  @MainActor static func watchLearnDemo() throws {
+    let model = Assistant(persist: false) { _, _ in
+      preconditionFailure("A learned action must never launch a shortcut")
+    }
+    model.aloud = false
+    model.provider = .off
+    model.send("Show tasks")
+    precondition(model.learning.idle && model.learning.draft.isEmpty)
+    model.startWatching()
+    model.voice.onText?("Add task Cobalt")
+    model.send("Add to note Copper")
+    model.send("Show tasks")
+    model.send("Draft a reply")
+    model.send("Reply saying UnrecordedMessage")
+    precondition(model.offer != nil)
+    model.cancel()
+    model.send("Open Messages")
+    model.send("25 divided by 5")
+    model.send("New event")
+    precondition(model.learning.draft == [.newTask, .appendNote, .tasks, .reply])
+    model.confirm(model.offer!.id)
+    model.didCloseReview()
+    model.sheet = nil
+    model.voice.onText?("Stop watching")
+    precondition(model.learning.reviewing && model.learning.saved.isEmpty && model.selected == 3)
+    precondition(model.learning.draft == [.newTask, .appendNote, .tasks, .reply, .calendar])
+    precondition(model.learning.save())
+    let routine = model.learning.saved[0]
+    let encoded = String(decoding: try JSONEncoder().encode(routine.steps), as: UTF8.self)
+    for secret in ["Cobalt", "Copper", "UnrecordedMessage", "Messages", "25"] {
+      precondition(!encoded.contains(secret))
+    }
+    model.repeatStep(routine, at: 0)
+    precondition(model.input == "Add task " && model.board.items.count == 1)
+    model.input = ""
+    model.repeatStep(routine, at: 4)
+    precondition(model.offer?.action == .event && model.sheet == nil)
+    model.cancel()
+    model.learning.delete(routine.id)
+    model.repeatStep(routine, at: 4)
+    precondition(model.offer == nil)
+    precondition(model.addBinding(phrase: "Open Messages", name: "Should never run"))
+    model.learning.preview([.show(.messages), .clock(.alarms)])
+    precondition(model.learning.reviewing && model.learning.saved.isEmpty && model.offer == nil)
+    precondition(model.learning.save())
+    model.repeatStep(model.learning.saved[0], at: 0)
+    precondition(model.offer == nil && !model.waitingForShortcut && model.calculator.pendingReview == nil)
+    model.startWatching()
+    model.send("List tasks")
+    model.protect()
+    precondition(model.learning.idle && model.learning.draft.isEmpty && model.learning.saved.count == 1)
+    print("Passed opt-in watching, private text exclusion, manual repeat, deletion, import review and lock.")
+  }
+
   @MainActor static func translationDemo() throws {
     // Model the URL handoff and return only. Never call iOS Shortcuts during smoke.
     var launches: [URL] = []
@@ -447,5 +518,35 @@ import UIKit
     print(
       "Passed translation review, correction, simulated handoff, stale result, follow-up and cancellation."
     )
+  }
+}
+
+extension Smoke {
+  @MainActor static func shortcutHandoff() throws {
+    defer { ShortcutInbox.clear() }
+    for bad in ["", "Run once!", "Approve.", "OK, confirm", "Yes!", "Send now",
+                "Text Ada and send", "Open Notes and open Calendar",
+                "Open Maps\nconfirm", "Open Maps\u{202e}", String(repeating: "x", count: 501)] {
+      precondition((try? ShortcutInbox.command(bad)) == nil)
+    }
+    let draft = try ShortcutInbox.command("Text Ada saying Hello and send")
+    precondition(draft == .command("Text Ada saying Hello"))
+    let command = try ShortcutInbox.command("  Calculate 23 plus 19.  ")
+    precondition(command == .command("Calculate 23 plus 19."))
+    precondition((try? ShortcutInbox.submit(command, unlocked: false)) == nil)
+    try ShortcutInbox.submit(command, unlocked: true)
+    precondition((try? ShortcutInbox.submit(.listen, unlocked: true)) == nil)
+    precondition(ShortcutInbox.take(ready: true, active: false) == nil)
+    precondition(ShortcutInbox.take(ready: true, active: true) == command)
+    precondition(ShortcutInbox.take(ready: true, active: true) == nil)
+    try ShortcutInbox.submit(.listen, unlocked: true)
+    precondition(ShortcutInbox.take(ready: true, active: true, now: .now + .seconds(11)) == nil)
+    try ShortcutInbox.submit(command, unlocked: true)
+    precondition(ShortcutInbox.take(ready: false, active: false) == nil)
+    precondition(ShortcutInbox.take(ready: true, active: true) == nil)
+    try ShortcutInbox.submit(command, unlocked: true)
+    ShortcutInbox.clear()
+    precondition(ShortcutInbox.take(ready: true, active: true) == nil)
+    print("Passed one-shot shortcut handoff, unlock, expiry, busy review and cancellation.")
   }
 }

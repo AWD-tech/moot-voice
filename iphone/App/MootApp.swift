@@ -1,3 +1,4 @@
+import Contacts
 import EventKitUI
 import PhotosUI
 import SwiftUI
@@ -57,7 +58,9 @@ struct Root: View {
         }
       }.tabItem { Label("Phone", systemImage: "iphone") }.tag(3)
     }
+    .safeAreaInset(edge: .top, spacing: 0) { WatchLearnBanner(model: model) }
     .onChange(of: model.selected) { _, value in
+      if value == 1 { model.learning.record(.tasks) }
       if value == 3 && model.calculator.pendingReview != nil { return }
       if value != 0 { model.cancel() }
       else { model.calculator.cancelReview() }
@@ -67,8 +70,11 @@ struct Root: View {
         model.foreground()
         shortcut()
       }
-      if value == .inactive { model.calculator.pauseChecks() }
-      if value == .background { model.background() }
+      if value == .inactive { model.stopHandsFree(); model.calculator.pauseChecks() }
+      if value == .background {
+        ShortcutInbox.clear()
+        model.background()
+      }
       if value != .active && model.offer != nil { model.cancel() }
     }
     .onAppear {
@@ -80,7 +86,14 @@ struct Root: View {
     .onReceive(
       NotificationCenter.default.publisher(
         for: UIApplication.protectedDataWillBecomeUnavailableNotification)
-    ) { _ in model.protect() }
+    ) { _ in
+      ShortcutInbox.clear()
+      model.protect()
+    }
+    .onDisappear { ShortcutInbox.clear() }
+    .onReceive(NotificationCenter.default.publisher(for: .CNContactStoreDidChange)) { _ in
+      model.clearDirectMessage()
+    }
     .onOpenURL { model.callback($0) }
     .photosPicker(isPresented: $model.picker, selection: $chosen, matching: .images)
     .onChange(of: chosen) { _, value in
@@ -93,6 +106,9 @@ struct Root: View {
     .sheet(item: $model.sheet) { item in
       switch item {
       case .share(let text): ShareSheet(text: text)
+      case .addressed(let message):
+        MessageDraft(bodyText: message.body, recipient: message.number, done: model.finishEditor)
+          .interactiveDismissDisabled()
       case .draft(.message, let text):
         MessageDraft(bodyText: text, done: model.finishEditor).interactiveDismissDisabled()
       case .draft(.email, let text):
@@ -133,15 +149,33 @@ struct Root: View {
     }
     .overlay { if scene == .background { Color(uiColor: .systemBackground).ignoresSafeArea() } }
   }
-  func shortcut() {
-    guard scene == .active,
-      let until = UserDefaults.standard.object(forKey: ShortcutInbox.key) as? Date
-    else { return }
-    UserDefaults.standard.removeObject(forKey: ShortcutInbox.key)
-    if until > Date(), !voice.listening, model.sheet == nil, !model.settings, !model.picker {
-      model.talk()
+  private func shortcut() {
+    let idle = !model.supervised && !model.busy && !model.waitingForShortcut && !model.handsFree
+      && !voice.listening && !voice.speaking && !model.capture.armed
+      && model.offer == nil && model.sheet == nil && !model.settings && !model.picker
+      && model.calculator.pendingReview == nil && !model.calculator.running
+      && model.calculator.approvalWindow == nil && model.learning.idle
+      && model.replyDraft == nil && model.input.isEmpty
+    // Siri may finish resolving the request just before the scene activates.
+    guard let request = ShortcutInbox.take(
+      ready: idle && UIApplication.shared.isProtectedDataAvailable,
+      active: scene == .active && UIApplication.shared.applicationState == .active
+    ) else { return }
+    switch request {
+    case .listen: model.talk()
+    case .command(let text):
+      // Shortcuts input never opens an automatic voice confirmation.
+      model.send(text, spoken: false, allowSendShortcut: false)
     }
   }
+}
+
+enum SocialExamples {
+  static let requests = [
+    "Search YouTube for street photography", "Search Reddit for mechanical keyboards",
+    "Open Instagram", "Search Pinterest for poster design", "Search GitHub for SwiftUI",
+    "Open Twitch", "Open Discord"
+  ]
 }
 
 struct Home: View {
@@ -192,6 +226,15 @@ struct Home: View {
             "Microphone", "Start listening", "Talk to Moot",
           ])
           Text(status).font(.headline).foregroundStyle(.secondary)
+          if model.handsFree || (!voice.speaking && !voice.listening && !model.busy && model.input.isEmpty) {
+            Button(model.handsFree ? "Stop listening" : "Keep listening in Moot") {
+              if model.handsFree { model.talk() } else { model.startHandsFree() }
+            }.buttonStyle(.bordered).controlSize(.small)
+            if model.handsFree {
+              Text("Say “Hey Moot” first. Ends when you leave Talk.")
+                .font(.footnote).foregroundStyle(.secondary)
+            }
+          }
           if voice.speaking || voice.listening || model.busy || model.waitingForShortcut {
             Button("Stop", systemImage: "stop.fill") { model.send("stop") }
               .controlSize(.large).buttonStyle(.bordered).accessibilityIdentifier("stop")
@@ -233,6 +276,17 @@ struct Home: View {
           }.buttonStyle(.bordered).controlSize(.large)
         } else if !voice.listening && !model.busy {
           VStack(spacing: 6) {
+            if model.input.isEmpty && !model.handsFree && !voice.speaking {
+              ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                  ForEach(SocialExamples.requests, id: \.self) { example in
+                    Button(example) { model.input = example; keyboard = true }
+                      .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                      .accessibilityHint("Edit this request before running it")
+                  }
+                }
+              }
+            }
             suggestion("Record a voice draft", icon: "waveform.badge.mic") {
               showRecordingInfo = true
             }.disabled(!model.input.isEmpty)
@@ -382,6 +436,7 @@ struct WorkList: View {
           TextField("New task", text: $task)
           Button("Add") {
             if model.board.add(task) {
+              model.learning.record(.newTask)
               task = ""
               model.save()
             }
@@ -469,15 +524,17 @@ struct Preferences: View {
           Slider(value: model.$speed, in: 0.3...0.62, step: 0.01) { Text("Speech rate") }
             .accessibilityLabel("Speech rate")
         }
+        Section("Messages") {
+          Toggle("Use my send shortcut", isOn: model.$useSendShortcut)
+          Text("For “Open iMessage, respond to Alex with I’m on my way and send”. Otherwise, review a prefilled draft and press Send in Messages.")
+          DisclosureGroup("Set up a trusted shortcut") {
+            Text("In Shortcuts, create Moot Send Message. Get Dictionary from Shortcut Input. Get the values for recipient and message separately. Use Send Message with the message value as text and the recipient value as the only destination. Check both values with a preview before enabling this option.")
+            Text("Only enable this for a shortcut you trust. After your confirmation, it receives the number and text and may send immediately. Moot can’t inspect it or check delivery.")
+          }
+        }.font(.callout)
         Section("Try saying") {
           ForEach(
-            [
-              "Remind me to pack lunch", "Run shortcut Morning Light",
-              "Run shortcut Log Note with input Pick up milk",
-              "New task plan the trip", "Resume task 1", "Note pack a charger",
-              "Add to note sunglasses", "Read my note", "Read screenshot", "Circle Save",
-              "Show on map Toronto", "New event", "Stop",
-            ], id: \.self
+            SocialExamples.requests, id: \.self
           ) { Text($0) }
         }
         Text(

@@ -10,7 +10,7 @@ enum PhoneCommand: Equatable {
   case draft(Draft, String)
   enum Service: String, CaseIterable {
     case apps = "App Store", music = "Apple Music", maps = "Maps", web = "Web"
-    case youtube = "YouTube", reddit = "Reddit"
+    case youtube = "YouTube", reddit = "Reddit", pinterest = "Pinterest", github = "GitHub"
     var endpoint: String {
       switch self {
       case .apps: "https://apps.apple.com/search"
@@ -19,13 +19,15 @@ enum PhoneCommand: Equatable {
       case .web: "https://duckduckgo.com/"
       case .youtube: "https://www.youtube.com/results"
       case .reddit: "https://www.reddit.com/search/"
+      case .pinterest: "https://www.pinterest.com/search/pins/"
+      case .github: "https://github.com/search"
       }
     }
     var key: String {
       switch self {
       case .apps, .music: "term"
       case .maps: "query"
-      case .web, .reddit: "q"
+      case .web, .reddit, .pinterest, .github: "q"
       case .youtube: "search_query"
       }
     }
@@ -60,7 +62,10 @@ enum PhoneCommand: Equatable {
     if let place = after(["find in maps ", "find on maps ", "search apple maps for "]) {
       return .lookup(.maps, place)
     }
-    for (name, service) in [("youtube", Service.youtube), ("you tube", .youtube), ("reddit", .reddit)] {
+    for (name, service) in [
+      ("youtube", Service.youtube), ("you tube", .youtube), ("reddit", .reddit),
+      ("pinterest", .pinterest), ("github", .github), ("git hub", .github),
+    ] {
       if let term = after(["search \(name) for ", "search on \(name) for "]) {
         return socialSearch(service, term)
       }
@@ -114,7 +119,7 @@ enum PhoneCommand: Equatable {
   }
   var requiresInstalledApp: Bool {
     switch self {
-    case .lookup(.youtube, _), .lookup(.reddit, _): true
+    case .lookup(.youtube, _), .lookup(.reddit, _), .lookup(.pinterest, _), .lookup(.github, _): true
     default: false
     }
   }

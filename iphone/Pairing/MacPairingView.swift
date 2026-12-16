@@ -8,6 +8,9 @@ struct MacPairingView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var link = MacPairingLink()
     @State private var draft = ""
+    @State private var tailscale = false
+    @State private var address = ""
+    @State private var port = ""
 
     var body: some View {
         Form {
@@ -18,20 +21,47 @@ struct MacPairingView: View {
                     Image(systemName: link.phase == .paired ? "lock.fill" : "laptopcomputer.and.iphone")
                         .foregroundStyle(Color.accentColor)
                 }
+                if let destination = link.tailnetDestination {
+                    LabeledContent("Tailscale", value: destination).monospacedDigit()
+                }
                 if !link.status.isEmpty {
                     Text(link.status).foregroundStyle(.secondary)
                 }
                 switch link.phase {
                 case .idle:
-                    #if os(macOS)
-                    Text("Keep this window open. On your iPhone, tap Find a Mac.")
-                    Button("Start pairing") { link.start() }
-                        .buttonStyle(.borderedProminent)
-                    #else
-                    Text("Open Moot Mac Peer on your Mac, then click Start pairing. Use the same local network.")
-                    Button("Find a Mac") { link.start() }
-                        .buttonStyle(.borderedProminent)
-                    #endif
+                    Picker("Connection", selection: $tailscale) {
+                        Text("Local network").tag(false)
+                        Text("Tailscale").tag(true)
+                    }.pickerStyle(.segmented)
+                    if tailscale {
+                        Text("Use two devices on your Tailscale network. Compare both screens yourself. This connects only the Mac companion.")
+                        #if os(macOS)
+                        TextField("This Mac’s Tailscale IPv4", text: $address)
+                        Button("Start Tailscale pairing") {
+                            link.start(tailscale: true, address: address)
+                        }.buttonStyle(.borderedProminent)
+                        #else
+                        Text("Enter the address and port shown in Moot Mac Peer. Cellular data may be used.")
+                        TextField("Mac’s Tailscale IPv4", text: $address)
+                            .keyboardType(.numbersAndPunctuation)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("Port", text: $port).keyboardType(.numberPad)
+                        Button("Connect over Tailscale") {
+                            link.start(tailscale: true, address: address, port: port)
+                        }.buttonStyle(.borderedProminent)
+                        #endif
+                    } else {
+                        #if os(macOS)
+                        Text("Keep this window open. On your iPhone, tap Find a Mac.")
+                        Button("Start pairing") { link.start() }
+                            .buttonStyle(.borderedProminent)
+                        #else
+                        Text("Open Moot Mac Peer on your Mac, then click Start pairing. Use the same local network.")
+                        Button("Find a Mac") { link.start() }
+                            .buttonStyle(.borderedProminent)
+                        #endif
+                    }
                 case .looking:
                     #if os(iOS)
                     ForEach(link.nearby) { mac in
@@ -77,7 +107,13 @@ struct MacPairingView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Mac companion")
+        .onChange(of: tailscale) { _, _ in
+            if link.phase == .idle { address = ""; port = ""; link.stop("") }
+        }
         .onDisappear {
+            address = ""
+            port = ""
+            tailscale = false
             draft = ""
             link.stop("")
         }
@@ -98,14 +134,14 @@ struct MacPairingView: View {
         .onChange(of: link.savedNotes) { _, _ in draft = "" }
         #endif
         .onChange(of: link.phase) { _, phase in
-            if phase == .idle { draft = "" }
+            if phase == .idle { draft = ""; address = ""; port = "" }
         }
     }
 
     private var heading: String {
         switch link.phase {
         case .idle: return "Pair your iPhone and Mac"
-        case .looking: return "Local network"
+        case .looking: return tailscale ? "Tailscale" : "Local network"
         case .connecting: return "Connecting"
         case .compare: return "Compare both screens"
         case .paired: return "Paired"

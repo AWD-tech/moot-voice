@@ -8,6 +8,7 @@ import UIKit
     let command: DeviceCommand
     let window: ClosedRange<Date>
     let deadline: ContinuousClock.Instant
+    fileprivate let verified: @MainActor () -> Void
     fileprivate let done: @MainActor (String) -> Void
   }
 
@@ -282,14 +283,16 @@ import UIKit
     }
   }
 
-  func review(_ command: DeviceCommand, done: @escaping @MainActor (String) -> Void) {
+  func review(_ command: DeviceCommand, verified: @escaping @MainActor () -> Void = {},
+    done: @escaping @MainActor (String) -> Void)
+  {
     guard available, !running, pendingReview == nil, command.valid,
-      command.app != .calculator, active
+      command.arithmetic == nil, active
     else { done("Return to Moot and check App Control."); return }
     cancel()
     let start = Date()
     let review = Review(command: command, window: start...start.addingTimeInterval(30),
-      deadline: ContinuousClock.now + .seconds(30), done: done)
+      deadline: ContinuousClock.now + .seconds(30), verified: verified, done: done)
     pendingReview = review
     status = ""
     reviewExpiry = Task { [weak self] in
@@ -346,7 +349,7 @@ import UIKit
       review.done(status)
       return
     }
-    execute(review.command, approvedUntil: review.deadline, done: review.done)
+    execute(review.command, approvedUntil: review.deadline, verified: review.verified, done: review.done)
   }
 
   func perform(_ command: DeviceCommand, done: @escaping @MainActor (String) -> Void) {
@@ -355,6 +358,7 @@ import UIKit
   }
 
   private func execute(_ command: DeviceCommand, approvedUntil: ContinuousClock.Instant?,
+    verified: @escaping @MainActor () -> Void = {},
     done: @escaping @MainActor (String) -> Void)
   {
     guard !running, pendingReview == nil, available, let client, command.valid,
@@ -384,7 +388,7 @@ import UIKit
         // A helper restart changes the instance even when the saved grant is valid.
         _ = try await client.call("moot_ready", timeout: 4)
         guard self.generation == token else { return }
-        let approved = command.app == .calculator || approvedUntil.map { ContinuousClock.now < $0 } == true
+        let approved = approvedUntil.map { ContinuousClock.now < $0 } ?? (command.app == .calculator)
         guard self.active, self.available, self.client === client, approved, !Task.isCancelled
         else { throw CancellationError() }
         self.preparingAction = false
@@ -394,6 +398,12 @@ import UIKit
         ], timeout: 24)
         guard self.generation == token else { return }
         message = Self.receipt(result, command: command)
+        if result["target"]?.stringValue == command.app.bundle {
+          switch (command, result["status"]?.stringValue) {
+          case (.show, "opened"), (.clock, "navigated"): verified()
+          default: break
+          }
+        }
       } catch {
         guard self.generation == token else { return }
         if self.preparingAction {
@@ -469,6 +479,7 @@ import UIKit
 
 struct TrialSection: View {
   @ObservedObject var session: CalculatorSession
+  let review: (DeviceCommand) -> Void
   @Environment(\.scenePhase) private var scene
   @AppStorage("voiceReview") private var voiceReview = false
   var body: some View {
@@ -488,8 +499,15 @@ struct TrialSection: View {
           .accessibilityHint(review.command.summary)
         Button("Cancel", role: .cancel) { session.decide(review.id, confirm: false) }
       } else if session.paired {
-        Button("5 times 5 in Calculator") { session.perform(.product(5, 5)) { _ in } }
-          .disabled(session.running)
+        Menu {
+          ForEach(DeviceApp.allCases.sorted { $0.rawValue < $1.rawValue }, id: \.self) { app in
+            Button(app.rawValue) { review(.show(app)) }
+          }
+        } label: {
+          Label("Open an app", systemImage: "square.grid.2x2")
+        }
+        .disabled(!session.available || session.running)
+        .accessibilityHint("Choose a supported app installed on this iPhone. Review before opening.")
         Button("Forget pairing", role: .destructive) { session.disconnect() }
       } else if session.pairing {
         if session.approvalWindow != nil {
@@ -516,7 +534,7 @@ struct TrialSection: View {
         }
       }
     } header: { Text(session.pendingReview == nil ? "App Control" : "Review app request") } footer: {
-      Text("Start Moot Trial from your Mac. Pairing stays on this iPhone until you forget it. If the helper stops, start it again. Calculator can open and use its keys directly. Other supported apps and Clock tabs need your confirmation each time.")
+      Text("Choose an installed app or say “Open Instagram”. Moot talks directly to Moot Trial on this iPhone. If Trial stops, restart it from your Mac. Pairing stays saved.")
     }
     .onChange(of: scene) { _, phase in
       if phase != .active { session.cancelReview() }

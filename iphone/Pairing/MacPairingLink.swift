@@ -1,4 +1,5 @@
 import Combine
+import Darwin
 import Foundation
 import Network
 #if os(macOS)
@@ -30,6 +31,7 @@ final class MacPairingLink: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var savedNotes = 0
     @Published private(set) var pad = Scratchpad()
+    @Published private(set) var tailnetDestination: String?
 
     private var listener: NWListener?
     private var browser: NWBrowser?
@@ -39,53 +41,110 @@ final class MacPairingLink: ObservableObject {
     private var session: PairingSession?
     private var pending: PairingSession.Message?
 
-    private func parameters() -> NWParameters {
-        let params = NWParameters.tcp
-        params.prohibitedInterfaceTypes = [.cellular]
-        params.includePeerToPeer = false
-        params.preferNoProxies = true
-        return params
+    #if os(macOS)
+    // Inspect local addresses only on an explicit Tailscale start. A carrier
+    // address on an ordinary LAN interface must not enable this listener.
+    private static func assignedToTunnel(_ address: TailnetAddress) -> Bool {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0, let first else { return false }
+        defer { freeifaddrs(first) }
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        let required = UInt32(IFF_UP | IFF_POINTOPOINT)
+        while let entry = cursor?.pointee {
+            cursor = entry.ifa_next
+            guard entry.ifa_flags & required == required,
+                  let socket = entry.ifa_addr, socket.pointee.sa_family == AF_INET else { continue }
+            let bytes = socket.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+                withUnsafeBytes(of: $0.pointee.sin_addr) { Data($0) }
+            }
+            if bytes == address.ip.rawValue { return true }
+        }
+        return false
     }
+    #endif
 
-    func start() {
+    func start(tailscale: Bool = false, address: String = "", port: String = "") {
         guard phase == .idle else { return }
+        #if os(macOS)
+        var target: TailnetAddress?
+        #endif
+        if tailscale {
+            guard let ip = TailnetAddress(address) else {
+                status = "Enter a Tailscale IPv4 address in 100.64.0.0 through 100.127.255.255."
+                return
+            }
+            #if os(macOS)
+            guard Self.assignedToTunnel(ip) else {
+                status = "This address isn’t on an active tunnel on this Mac. Check Tailscale."
+                return
+            }
+            target = ip
+            #else
+            guard let number = TailnetAddress.port(port) else {
+                status = "Enter the port shown by Moot Mac Peer."
+                return
+            }
+            tailnetDestination = ip.text + ":" + String(number.rawValue)
+            let connection = NWConnection(to: ip.endpoint(number),
+                                          using: TailnetAddress.parameters(tailscale: true))
+            connect(connection, as: .phone, target: ip, port: number)
+            return
+            #endif
+        }
         phase = .looking
         expire(after: 120)
         #if os(macOS)
         do {
-            let params = parameters()
-            params.acceptLocalOnly = true
+            let params = TailnetAddress.listenerParameters(bind: target)
             let listener = try NWListener(using: params)
             let name = "Moot Mac " + String(UUID().uuidString.prefix(6))
             self.listener = listener
-            listener.service = NWListener.Service(name: name, type: Self.serviceType, domain: "local.")
-            listener.newConnectionLimit = 1
+            if target == nil {
+                listener.service = NWListener.Service(name: name, type: Self.serviceType, domain: "local.")
+                listener.newConnectionLimit = 1
+            }
             listener.newConnectionHandler = { [weak self, weak listener] peer in
                 MainActor.assumeIsolated {
                     guard let self, let listener, self.listener === listener, self.phase == .looking else {
                         peer.cancel()
                         return
                     }
-                    self.connect(peer, as: .mac)
+                    if let target {
+                        guard TailnetAddress.peerAllowed(peer.endpoint),
+                              let port = listener.port, port != .any else { peer.cancel(); return }
+                        self.connect(peer, as: .mac, target: target, port: port)
+                    } else {
+                        self.connect(peer, as: .mac)
+                    }
                 }
             }
             listener.stateUpdateHandler = { [weak self, weak listener] state in
                 MainActor.assumeIsolated {
                     guard let self, let listener, self.listener === listener else { return }
                     switch state {
-                    case .ready: self.status = "On your iPhone, choose \(name)."
-                    case .waiting: self.status = "Waiting for local network access."
-                    case .failed: self.stop("Couldn’t advertise this Mac. Check local network access.")
+                    case .ready:
+                        if let target {
+                            guard let port = listener.port, port != .any else { self.invalid(); return }
+                            self.tailnetDestination = target.text + ":" + String(port.rawValue)
+                            self.status = "Enter this Mac address and port on your iPhone."
+                        } else {
+                            self.status = "On your iPhone, choose \(name)."
+                        }
+                    case .waiting:
+                        self.status = tailscale ? "Waiting for the selected tunnel." : "Waiting for local network access."
+                    case .failed:
+                        self.stop(tailscale ? "Couldn’t listen on that Tailscale address."
+                                           : "Couldn’t advertise this Mac. Check local network access.")
                     default: break
                     }
                 }
             }
-            status = "Starting local pairing…"
+            status = tailscale ? "Starting Tailscale pairing…" : "Starting local pairing…"
             listener.start(queue: .main)
-        } catch { stop("Couldn’t start local pairing.") }
+        } catch { stop("Couldn’t start pairing on the selected network.") }
         #else
         status = "Looking for a Mac on this Wi-Fi network…"
-        let browser = NWBrowser(for: .bonjour(type: Self.serviceType, domain: "local."), using: parameters())
+        let browser = NWBrowser(for: .bonjour(type: Self.serviceType, domain: "local."), using: TailnetAddress.parameters(tailscale: false))
         self.browser = browser
         browser.stateUpdateHandler = { [weak self, weak browser] state in
             MainActor.assumeIsolated {
@@ -117,22 +176,42 @@ final class MacPairingLink: ObservableObject {
     #if os(iOS)
     func choose(_ mac: NearbyMac) {
         guard phase == .looking, nearby.contains(where: { $0.id == mac.id }) else { return }
-        connect(NWConnection(to: mac.endpoint, using: parameters()), as: .phone)
+        connect(NWConnection(to: mac.endpoint, using: TailnetAddress.parameters(tailscale: false)), as: .phone)
     }
     #endif
 
-    private func connect(_ peer: NWConnection, as side: PairingSession.Side) {
+    private func connect(_ peer: NWConnection, as side: PairingSession.Side,
+                         target: TailnetAddress? = nil, port: NWEndpoint.Port = .any) {
         endDiscovery()
         phase = .connecting
         status = "Connecting…"
         connection = peer
         expire(after: 20)
+        let validPath: (NWPath?) -> Bool = { path in
+            guard let target else { return true }
+            let local = path?.localEndpoint
+            let remote = path?.remoteEndpoint
+            return target.matches(mac: side == .mac ? local : remote,
+                                  phone: side == .phone ? local : remote, port: port)
+        }
+        if target != nil {
+            peer.pathUpdateHandler = { [weak self, weak peer] path in
+                MainActor.assumeIsolated {
+                    guard let self, let peer, self.connection === peer, self.session != nil else { return }
+                    if !validPath(path) { self.stop("The Tailscale path changed. Pair again.") }
+                }
+            }
+        }
         peer.stateUpdateHandler = { [weak self, weak peer] state in
             MainActor.assumeIsolated {
                 guard let self, let peer, self.connection === peer else { return }
                 switch state {
                 case .ready:
                     guard self.session == nil else { return }
+                    guard validPath(peer.currentPath) else {
+                        self.stop("Tailscale endpoints didn’t match. Check both devices.")
+                        return
+                    }
                     let session = PairingSession(side)
                     self.session = session
                     self.transmit(session.hello)
@@ -283,6 +362,7 @@ final class MacPairingLink: ObservableObject {
         busy = false
         pad = Scratchpad()
         savedNotes = 0
+        tailnetDestination = nil
         phase = .idle
         status = message
     }
