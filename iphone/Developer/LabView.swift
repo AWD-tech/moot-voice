@@ -62,7 +62,7 @@ struct LabView: View {
                   }
                 }
               }
-              voice.toggle()
+              voice.toggle(requireFinal: reviewed != nil)
             }
             if voice.listening { Text(voice.interim) }
             if !voice.status.isEmpty { Text(voice.status) }

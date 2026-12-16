@@ -4,6 +4,30 @@ import XCTest
 @testable import MootLab
 
 final class LabTests: XCTestCase {
+  func testKeypadMatchesExactLabelsOnly() {
+    XCTAssertTrue(CalculatorReadback.isKey("5", label: "Five", identifier: ""))
+    XCTAssertTrue(CalculatorReadback.isKey("5", label: "", identifier: "5"))
+    XCTAssertTrue(CalculatorReadback.isKey("Multiply", label: "×", identifier: ""))
+    XCTAssertFalse(CalculatorReadback.isKey("5", label: "25", identifier: "5"))
+    XCTAssertFalse(CalculatorReadback.isKey("5", label: "5%", identifier: ""))
+    XCTAssertFalse(CalculatorReadback.isKey("AC", label: "AC", identifier: ""))
+  }
+
+  func testCalculatorDisplayUsesExactActiveExpression() {
+    XCTAssertTrue(CalculatorReadback.matches(["0"], expected: "0"))
+    for values in [["5−5", "0"], ["10"], ["0+"], ["0.0"]] {
+      XCTAssertFalse(CalculatorReadback.matches(values, expected: "0"))
+    }
+    for value in ["5 × 5", "5x5", "5 times 5", "5 multiplied by 5"] {
+      XCTAssertTrue(CalculatorReadback.matches([value], expected: "5×5"))
+    }
+    XCTAssertTrue(CalculatorReadback.matches(["5×5", "25"], expected: "25"))
+    XCTAssertTrue(CalculatorReadback.matches(["1,600"], expected: "1600"))
+    for values in [["25", "0"], ["125"], ["2,5"], ["25.0"], ["5 × 5"], ["Edit field"], []] {
+      XCTAssertFalse(CalculatorReadback.matches(values, expected: "25"))
+    }
+  }
+
   func testSpokenCalculation() {
     for spoken in [
       "Okay, can you go into the Calculator app and then multiply five times five?",
@@ -88,7 +112,7 @@ final class LabTests: XCTestCase {
   }
   func testNoGeneralAutomation() {
     for s in [
-      "tap 150 500", "type 1234", "type send\n", "type abc\nxyz", "launch Chrome", "type a@b.com",
+      "tap 150 500", "type 1234", "type send\n", "type abc\nxyz", "launch Chrome Beta", "type a@b.com",
       "send it", "open settings",
     ] {
       XCTAssertNil(LabAction.parse(s))
@@ -182,6 +206,115 @@ final class AssistantTests: XCTestCase {
 }
 
 final class RealAppTests: XCTestCase {
+  func testNaturalRequestsOnlyOpenTheNamedApp() {
+    let requests: [(String, DeviceApp)] = [
+      ("launch Chrome", .chrome),
+      ("Okay, could you please open up the Google Chrome app for me?", .chrome),
+      ("Take me to Git Hub, please.", .github),
+      ("Can you switch to Chat GPT?", .chatGPT),
+      ("Hey Moot, bring up Chat G P T!", .chatGPT),
+      ("Please pull up  Spotify right now.", .spotify),
+      ("Go into the YouTube app", .youtube),
+      ("Open You Tube Music", .youtubeMusic),
+      ("Open the Google Translate app", .googleTranslate),
+      ("Launch Apple Translate", .translate),
+      ("Go to Google Maps", .googleMaps),
+      ("Open Apple Maps", .maps),
+      ("Open the App Store", .appStore),
+      ("Would you open Weather for me, please?", .weather),
+      ("Open Apple Podcasts", .podcasts),
+      ("Launch Google Gemini", .gemini),
+      ("Open Claude", .claude),
+      ("Open Perplexity", .perplexity),
+    ]
+    for (text, app) in requests {
+      XCTAssertEqual(DeviceCommand.parse(text), .show(app), text)
+      XCTAssertEqual(LabAction.parse(text), .device(.show(app)), text)
+    }
+  }
+
+  func testMessagesAndSocialAppsRequireReviewedLaunch() throws {
+    let targets: [(DeviceApp, String)] = [
+      (.messages, "com.apple.MobileSMS"), (.instagram, "com.burbn.instagram"),
+      (.reddit, "com.reddit.Reddit"), (.x, "com.atebits.Tweetie2"),
+      (.threads, "com.burbn.barcelona"), (.facebook, "com.facebook.Facebook"),
+      (.messenger, "com.facebook.Messenger"), (.tikTok, "com.zhiliaoapp.musically"),
+      (.snapchat, "com.toyopagroup.picaboo"), (.discord, "com.hammerandchisel.discord"),
+      (.whatsApp, "net.whatsapp.WhatsApp"), (.telegram, "ph.telegra.Telegraph"),
+      (.twitch, "tv.twitch"), (.linkedIn, "com.linkedin.LinkedIn"),
+    ]
+    for (app, bundle) in targets {
+      XCTAssertEqual(app.bundle, bundle)
+      let request = "Open \(app.rawValue)"
+      XCTAssertNil(PhoneCommand.parse(request))
+      let action = try XCTUnwrap(LabAction.parse(request))
+      XCTAssertEqual(action, .device(.show(app)))
+      XCTAssertEqual(action.label, request)
+      var session = LabSession(id: UUID())
+      session.propose(action)
+      let review = try XCTUnwrap(session.proposed)
+      XCTAssertNil(session.pending)
+      session.confirm(UUID())
+      XCTAssertNil(session.pending)
+      session.confirm(review.nonce)
+      XCTAssertEqual(session.pending?.action, action)
+      for unsafe in [app.rawValue, "\(app.rawValue) now", "Open \(bundle)",
+        "\(request) and send a message", "\(request)://profile", "\(request)/inbox"] {
+        XCTAssertNil(DeviceCommand.parse(unsafe), unsafe)
+        XCTAssertNil(LabAction.parse(unsafe), unsafe)
+      }
+    }
+  }
+
+  func testSocialAliasesAreExactAndKeepTheReviewTarget() throws {
+    let aliases: [(String, DeviceApp)] = [
+      ("Launch Messages", .messages), ("Open iMessage", .messages),
+      ("Could you open Apple Messages?", .messages), ("Open I Message", .messages),
+      ("Go to Twitter", .x), ("Switch to the X app", .x), ("Launch Instagram Threads", .threads),
+      ("Open Facebook Messenger", .messenger), ("Take me to Tik Tok", .tikTok),
+      ("Open Whats App for me, please", .whatsApp), ("Launch WhatsApp Messenger", .whatsApp),
+      ("Open Snap Chat", .snapchat), ("Open Telegram Messenger", .telegram),
+      ("Please open Linked In", .linkedIn),
+    ]
+    for (text, app) in aliases {
+      let action = try XCTUnwrap(LabAction.parse(text))
+      XCTAssertEqual(action, .device(.show(app)), text)
+      XCTAssertEqual(action.label, "Open \(app.rawValue)")
+    }
+    for text in [
+      "iMessage", "Twitter now", "Read my messages", "Message Alex", "Open a message",
+      "Draft message hello", "Send an iMessage", "Open iMessage to Alex", "Open Messages from Sam",
+      "Open Twitter and post", "Open X.com", "Go to https://reddit.com", "Open x://home",
+      "Open Instagram @name", "Open Whats", "Open WhatsApp Business", "Open Telegram\nSend",
+      "Don’t open Facebook", "Show me TikTok", "Open Threads then Reddit", "Open LinkedIn jobs",
+    ] {
+      XCTAssertNil(DeviceCommand.parse(text), text)
+      XCTAssertNil(LabAction.parse(text), text)
+    }
+    XCTAssertEqual(PhoneCommand.parse("Draft message hello"), .draft(.message, "hello"))
+  }
+
+  func testOnlyFixedLaunchTargets() {
+    XCTAssertEqual(Set(DeviceApp.allCases.map(\.bundle)).count, DeviceApp.allCases.count)
+    XCTAssertEqual(DeviceApp.github.bundle, "com.github.stormbreaker.prod")
+    XCTAssertEqual(DeviceApp.chatGPT.bundle, "com.openai.chat")
+    XCTAssertEqual(DeviceApp.chrome.bundle, "com.google.chrome.ios")
+    XCTAssertEqual(DeviceApp.spotify.bundle, "com.spotify.client")
+    XCTAssertEqual(DeviceApp.youtube.bundle, "com.google.ios.youtube")
+    for text in [
+      "Weather", "Claude", "ChatGPT now", "How do I open Chrome?", "Do not launch Chrome",
+      "Open Chrome and YouTube", "Open ChatGPT then type hello", "Open GitHub, send a message",
+      "Switch to Spotify and play jazz", "Take me to YouTube Music and subscribe",
+      "Open Settings", "Go into Passwords", "Open Wallet", "Please open Health",
+      "Launch Messages and send", "Open Mail", "Open my bank", "Open com.google.chrome.ios",
+      "Open https://youtube.com", "Open Chrome\n", "Open\u{202E} Chrome", "Open Chrome\t",
+      "Open YouTube\u{2028}launch Chrome", "Open Chrome://settings", "Open Chrome Beta",
+    ] {
+      XCTAssertNil(DeviceCommand.parse(text), text)
+      XCTAssertNil(LabAction.parse(text), text)
+    }
+  }
+
   func testAllowlistedOperationsRoundTrip() {
     for target in DeviceApp.allCases {
       let operation = DeviceCommand.show(target)

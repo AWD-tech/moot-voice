@@ -57,17 +57,23 @@ struct Root: View {
         }
       }.tabItem { Label("Phone", systemImage: "iphone") }.tag(3)
     }
-    .onChange(of: model.selected) { _, value in if value != 0 { model.cancel() } }
+    .onChange(of: model.selected) { _, value in
+      if value == 3 && model.calculator.pendingReview != nil { return }
+      if value != 0 { model.cancel() }
+      else { model.calculator.cancelReview() }
+    }
     .onChange(of: scene) { _, value in
       if value == .active {
         model.foreground()
         shortcut()
       }
+      if value == .inactive { model.calculator.pauseChecks() }
       if value == .background { model.background() }
       if value != .active && model.offer != nil { model.cancel() }
     }
     .onAppear {
       if model.supervised { model.selected = 3 }
+      else if scene == .active { model.calculator.becameActive() }
       shortcut()
     }
     .onReceive(NotificationCenter.default.publisher(for: ShortcutInbox.opened)) { _ in shortcut() }
@@ -216,10 +222,13 @@ struct Home: View {
             Text("Local storage is unavailable. New changes may be lost.").foregroundStyle(.orange)
           }
         }
-        if let photo = model.photo {
+        if model.replyDraft != nil {
+          ReplyEditor(model: model)
+        } else if let photo = model.photo {
           Screenshot(photo: photo, box: model.highlight)
           HStack {
             Button("Read text") { model.send("Read screenshot") }
+            Button("Reply") { model.send("Draft a reply") }
             Button("Remove", role: .destructive) { model.clearImage() }
           }.buttonStyle(.bordered).controlSize(.large)
         } else if !voice.listening && !model.busy {
@@ -238,6 +247,9 @@ struct Home: View {
                   "Recording can continue after switching apps for up to 45 seconds. Return to Moot to stop or send. Nothing runs automatically."
                 )
               }
+            suggestion("Draft a reply", icon: "bubble.left.and.text.bubble.right") {
+              model.send("Draft a reply")
+            }.disabled(!model.input.isEmpty)
             suggestion("Choose a screenshot", icon: "photo") { model.choose() }
             suggestion("Phone actions", icon: "iphone") { model.selected = 3 }
             suggestion("Add a task", icon: "plus.circle") {
@@ -288,6 +300,55 @@ struct Home: View {
           .secondary)
       }.padding(.horizontal, 14).frame(minHeight: 48)
     }.tint(.primary).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 17))
+  }
+}
+
+private struct ReplyEditor: View {
+  @ObservedObject var model: Assistant
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text("Reply draft").font(.headline)
+        Spacer()
+        Button("Discard", role: .destructive) { model.send("Discard reply") }
+      }
+      TextField("Message to answer", text: Binding(
+        get: { model.replyDraft?.source ?? "" }, set: { model.replyDraft?.source = $0 }
+      ), axis: .vertical)
+      .lineLimit(1...5).accessibilityLabel("Message to answer")
+      if let snapshot = model.snapshot, snapshot.fresh(at: Date()) {
+        Menu("Select a line from screenshot") {
+          ForEach(snapshot.lines.indices, id: \.self) { index in
+            let value = snapshot.lines[index].text
+            if ReplyDraft.valid(value) {
+              Button {
+                guard model.snapshot?.id == snapshot.id, snapshot.fresh(at: Date()) else { return }
+                model.replyDraft?.source = value
+              } label: { Text(verbatim: value) }
+            }
+          }
+        }
+      }
+      Button("Suggest a reply", systemImage: "sparkles") { model.suggestReply() }
+        .disabled(model.replyDraft?.prompt == nil || model.replyDraft?.body != "")
+      Divider()
+      TextField("Your reply", text: Binding(
+        get: { model.replyDraft?.body ?? "" }, set: { model.replyDraft?.body = $0 }
+      ), axis: .vertical).lineLimit(1...6).accessibilityLabel("Your reply")
+      ViewThatFits(in: .horizontal) {
+        HStack { destinations }
+        VStack(alignment: .leading) { destinations }
+      }.disabled(!ReplyDraft.valid(model.replyDraft?.body ?? ""))
+      Text("You choose the recipient and send. Drafts clear when you leave Moot.")
+        .font(.footnote).foregroundStyle(.secondary)
+    }.textFieldStyle(.roundedBorder).buttonStyle(.bordered).controlSize(.large)
+      .padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22))
+      .disabled(model.busy || model.waitingForShortcut)
+  }
+
+  @ViewBuilder private var destinations: some View {
+    Button("Messages", systemImage: "message") { model.routeDraft(share: false) }
+    Button("Share", systemImage: "square.and.arrow.up") { model.routeDraft(share: true) }
   }
 }
 

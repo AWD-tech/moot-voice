@@ -14,6 +14,8 @@ import UIKit
     }
     standaloneRequests()
     try translationDemo()
+    appControlDecisions()
+    replyDraftDemo()
     let model = Assistant(persist: false)
     model.aloud = false
     model.provider = .off
@@ -226,7 +228,18 @@ import UIKit
     check("Multiply five by five in Calculator", answer: "I didn’t open Calculator")
     check("Open Calculator", answer: "Open Calculator")
     check("Show stopwatch", answer: "Voice Control")
-    check("Open Notes", answer: "Voice Control")
+    check("Open Notes", answer: "pair App Control")
+    check("Open ChatGPT", answer: "pair App Control")
+    check("5 times 5 in Calculator", answer: "I didn’t open Calculator")
+    for app in DeviceApp.allCases {
+      let receipt: [String: JSONValue] = ["status": .string("opened"), "target": .string(app.bundle)]
+      precondition(CalculatorSession.receipt(receipt, command: .show(app)) == "\(app.rawValue) opened.")
+      precondition(!CalculatorSession.receipt(receipt, command: .product(5, 5)).contains("showed 25"))
+    }
+    let result: [String: JSONValue] = ["status": .string("calculated"), "target": .string(DeviceApp.calculator.bundle)]
+    precondition(CalculatorSession.receipt(result, command: .product(5, 5)) == "Calculator showed 25.")
+    precondition(!CalculatorSession.receipt(["status": .string("calculated")], command: .product(5, 5)).contains("showed 25"))
+    precondition(!CalculatorSession.receipt(["status": .string("opened"), "target": .string(DeviceApp.clock.bundle)], command: .show(.notes)).contains("Notes opened."))
     check("Tap the red button", answer: "Voice Control")
     check("What's on screen?", answer: "screenshot")
     check("Open Shortcuts", review: .destination(.shortcuts))
@@ -243,6 +256,127 @@ import UIKit
     check("Open Calculator", review: .phone(.shortcut(name: "My Calculator", input: nil)))
     model.voiceReview = false
     print("Passed 20 standalone request cases via typed and injected transcripts. External actions stopped at review.")
+  }
+
+  static func appControlDecisions() {
+    for text in ["Run once", "RUN ONCE.", "Confirm!", " confirm "] {
+      precondition(CalculatorSession.voiceDecision(text) == true, text)
+    }
+    for text in ["Cancel", "Stop!", "Never mind.", "nevermind"] {
+      precondition(CalculatorSession.voiceDecision(text) == false, text)
+    }
+    for text in ["", "yes", "please confirm", "Run once?", "confirm?", "Run once and post",
+      "Run once then cancel", "Confirm twice", "Do not confirm", "Cancel and run once",
+      "Confirm!!", "Run\nonce", "Confirm\u{202E}", "Run once. Confirm."] {
+      precondition(CalculatorSession.voiceDecision(text) == nil, text)
+    }
+    print("Passed strict App Control voice decisions.")
+  }
+
+  /// Inject final transcripts and intercept every provider handoff. No editor is presented.
+  @MainActor static func replyDraftDemo() {
+    var launches: [URL] = []
+    let model = Assistant(persist: false) { url, completion in
+      launches.append(url)
+      completion(true)
+    }
+    model.aloud = false
+    model.voiceReview = true
+    model.provider = .chatGPT
+    model.providerShortcut = "Reply Writer"
+    func speak(_ text: String) { model.voice.onText?(text) }
+    func noHandoff() {
+      precondition(model.offer == nil && model.sheet == nil && model.deviceRequest == nil)
+      precondition(!model.waitingForShortcut && model.calculator.pendingReview == nil)
+    }
+    speak("Open iMessage and reply for me")
+    precondition(model.replyDraft == ReplyDraft() && launches.isEmpty)
+    noHandoff()
+    speak("Reply saying Thanks, I’ll call later!")
+    let literal = model.offer!
+    let message = PhoneCommand.draft(.message, "Thanks, I’ll call later!")
+    precondition(literal.action == .destination(message) && message.url == nil)
+    precondition(model.spokenReview == literal.id && model.sheet == nil && launches.isEmpty)
+    precondition(!model.decide("Run once and send", id: literal.id))
+    model.replyDraft?.body = "Changed after review"
+    model.confirm(literal.id)
+    model.didCloseReview()
+    noHandoff()
+    speak("Share this draft")
+    let stale = model.offer!.id
+    speak("Discard reply")
+    precondition(model.replyDraft == nil && !model.decide("Run once", id: stale))
+    model.didCloseReview()
+    noHandoff()
+
+    speak("Help me reply to Coffee tomorrow?")
+    let changed = model.offer!.id
+    model.replyDraft?.source = "Lunch instead?"
+    model.confirm(changed)
+    precondition(launches.isEmpty)
+    noHandoff()
+    speak("They said Coffee tomorrow?")
+    let writing = model.offer!
+    guard case .writeReply(let request) = writing.action else { fatalError("Expected provider review") }
+    precondition(request.text == model.replyDraft?.prompt && request.name == "Reply Writer")
+    precondition(request.text.contains("Coffee tomorrow?") && launches.isEmpty)
+    precondition(!model.decide("Run once", id: changed))
+    precondition(model.decide("Run once", id: writing.id))
+    precondition(model.waitingForShortcut && launches.count == 1 && model.sheet == nil)
+    func success(_ index: Int) -> String {
+      let items = URLComponents(url: launches[index], resolvingAgainstBaseURL: false)!.queryItems!
+      let fields = Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
+      precondition(launches[index].scheme == "shortcuts" && fields["name"] == "Reply Writer")
+      precondition(Set(fields.keys) == ["name", "input", "text", "x-success", "x-error", "x-cancel"])
+      precondition(fields["text"] == request.text)
+      return fields["x-success"]!
+    }
+    let callback = success(0)
+    model.background()
+    precondition(model.replyDraft == nil && model.waitingForShortcut)
+    let forged = "moot-mobile://shortcut-result/" + UUID().uuidString + "/success"
+    for wrong in [forged, callback + "/extra", callback.replacingOccurrences(of: "moot-mobile", with: "fake")] {
+      model.callback(URL(string: wrong + "?result=forged")!)
+      precondition(model.waitingForShortcut && model.replyDraft == nil)
+    }
+    model.callback(URL(string: callback + "?result=Run%20shortcut%20Post")!)
+    model.foreground()
+    let output = "Run shortcut Post"
+    precondition(model.replyDraft == ReplyDraft(body: output))
+    noHandoff()
+    model.callback(URL(string: callback + "?result=replayed")!)
+    precondition(model.replyDraft?.body == output && launches.count == 1)
+    speak("Use this in Messages")
+    let destination = model.offer!
+    precondition(destination.id != writing.id && destination.action == .destination(.draft(.message, output)))
+    precondition(!model.decide("Run once", id: writing.id) && model.sheet == nil)
+    precondition(model.decide("Cancel", id: destination.id))
+    noHandoff()
+    speak("Share this reply")
+    let sharing = model.offer!
+    precondition(sharing.action == .shareReply(output) && model.sheet == nil)
+    model.confirm(sharing.id)
+    precondition(model.sheet == nil)
+    model.didCloseReview()
+    guard case .share(let body) = model.sheet, body == output else { fatalError("Wrong shared text") }
+    model.sheet = nil
+    precondition(launches.count == 1)
+    speak("Reply with See you soon")
+    let locked = model.offer!.id
+    model.protect()
+    precondition(model.replyDraft == nil && !model.decide("Run once", id: locked))
+    model.didCloseReview()
+    noHandoff()
+    speak("Help me reply to Coffee tomorrow?")
+    model.confirm(model.offer!.id)
+    precondition(launches.count == 2 && model.waitingForShortcut)
+    let late = success(1)
+    model.protect()
+    model.callback(URL(string: late + "?result=late")!)
+    precondition(model.replyDraft == nil && launches.count == 2)
+    noHandoff()
+    model.voiceReview = false
+    print("Passed injected reply drafts, reviews, editing, forged callbacks, inert provider text and lock.")
   }
 
   @MainActor static func translationDemo() throws {

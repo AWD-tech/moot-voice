@@ -41,11 +41,13 @@
 		B5E7D070FF469E90B5373665 /* ListeningWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFAB7C7341A702FE6427E270 /* ListeningWidget.swift */; };
 		BB0E3AEB8C6F9F543E471542 /* RunnerClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73C713D4AE7084CB1E20F61A /* RunnerClient.swift */; };
 		C0F94359401038791E8E35BE /* MootApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A4BBAED0938B8D3E6B0CBEF /* MootApp.swift */; };
+		D12A4850E2106381FFEC257C /* ReplyDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FB2CBD54ACDA321B016B365 /* ReplyDraft.swift */; };
 		D796806675E60973C138CBC4 /* Translation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14EBCB0E0963C569FF5119C6 /* Translation.swift */; };
 		D7AF38AFA7F345170D3FDBBE /* PairingSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D41DE4087421F092B6FA789 /* PairingSession.swift */; };
 		D901199FC4D5828085A65524 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AEECBDFD48366EB54D6018B /* Session.swift */; };
 		DB774000B75EC679386A2420 /* RunnerError.swift in Sources */ = {isa = PBXBuildFile; fileRef = F219BFD214FAE438359C7F59 /* RunnerError.swift */; };
 		DBAC077CAB42E1CE7054551A /* PhoneAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC9ED043B3A1B541F09957E0 /* PhoneAction.swift */; };
+		E4CE61BB195D71674935BF8F /* TrialCredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12C76EAB02CF11515C3A9217 /* TrialCredentialStore.swift */; };
 		EB927895B3A5C5ADAEAF2469 /* MacPairingLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BCAAFCD1FDD4E2293789DF9 /* MacPairingLink.swift */; };
 		EC7C4BB4DA7C1F6285654A8D /* ControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D523E98AC0B2AF9F48BC289 /* ControlView.swift */; };
 		F11561AAAFFE5E118C5C384D /* Envelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78B82A97BB2DB69B9242C1ED /* Envelope.swift */; };
@@ -85,6 +87,8 @@
 
 /* Begin PBXFileReference section */
 		0E07E05EF5B4EA0264315697 /* RunnerCredentials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerCredentials.swift; sourceTree = "<group>"; };
+		0FB2CBD54ACDA321B016B365 /* ReplyDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyDraft.swift; sourceTree = "<group>"; };
+		12C76EAB02CF11515C3A9217 /* TrialCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrialCredentialStore.swift; sourceTree = "<group>"; };
 		14EBCB0E0963C569FF5119C6 /* Translation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Translation.swift; sourceTree = "<group>"; };
 		18C346D2DF2146CB5BB93EB9 /* MootMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MootMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		19C7B04F94E82DE71B6C5558 /* MootPad.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MootPad.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -163,6 +167,7 @@
 				AC81C7849EEFEDF6B8085A11 /* NativeGuide.swift */,
 				DC9ED043B3A1B541F09957E0 /* PhoneAction.swift */,
 				E92D25ACC26723E7E733CF51 /* PhoneCommand.swift */,
+				0FB2CBD54ACDA321B016B365 /* ReplyDraft.swift */,
 				6C0061A9C6055287858A6690 /* SpokenDraft.swift */,
 				14EBCB0E0963C569FF5119C6 /* Translation.swift */,
 			);
@@ -290,6 +295,7 @@
 				A06F77FAEA8853B57026C002 /* PhoneIntents.swift */,
 				EDED7B2E70F0166B21F6451A /* ProviderSettings.swift */,
 				9516A74C252C3EA1049C3EA2 /* ReadImage.swift */,
+				12C76EAB02CF11515C3A9217 /* TrialCredentialStore.swift */,
 				BB5EBC9A9F01BDDA74B31250 /* Voice.swift */,
 				9B0324B25D68F3279F8395A6 /* Woof */,
 				87FEA94BE7836BEB0BC927EB /* WoofRuntime.swift */,
@@ -479,6 +485,7 @@
 				6EC2896E622870B65DAE39C8 /* PhoneIntents.swift in Sources */,
 				A32B2DF7B6D7C2BD16FEAD18 /* ProviderSettings.swift in Sources */,
 				079002C587F1209E9DD70736 /* ReadImage.swift in Sources */,
+				D12A4850E2106381FFEC257C /* ReplyDraft.swift in Sources */,
 				BB0E3AEB8C6F9F543E471542 /* RunnerClient.swift in Sources */,
 				B3CE79E8C2529559DACFACA3 /* RunnerCredentials.swift in Sources */,
 				DB774000B75EC679386A2420 /* RunnerError.swift in Sources */,
@@ -486,6 +493,7 @@
 				F7B228B5093634416CFA1817 /* Speech.cpp in Sources */,
 				9AD7005A7E0A1F06D6918425 /* SpokenDraft.swift in Sources */,
 				D796806675E60973C138CBC4 /* Translation.swift in Sources */,
+				E4CE61BB195D71674935BF8F /* TrialCredentialStore.swift in Sources */,
 				0006DFA2BC0B4BF2A3F33919 /* Voice.swift in Sources */,
 				A096BA8128DC84C8AF7AEC8E /* Woof.cpp in Sources */,
 				45760291EC496FDDE23292A2 /* WoofRuntime.swift in Sources */,
@@ -576,7 +584,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 10;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_PREVIEWS = NO;
@@ -592,7 +600,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 0.5.1;
+				MARKETING_VERSION = 0.5.4;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -756,7 +764,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 10;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_PREVIEWS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -778,7 +786,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 0.5.1;
+				MARKETING_VERSION = 0.5.4;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

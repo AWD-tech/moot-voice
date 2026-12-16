@@ -132,6 +132,8 @@ enum External: Equatable {
   case phone(PhoneAction)
   case translation(TranslationRequest)
   case chat(ChatRequest)
+  case writeReply(ChatRequest)
+  case shareReply(String)
   case destination(PhoneCommand)
   case share(String)
   case maps(String)
@@ -141,6 +143,8 @@ enum External: Equatable {
     switch self {
     case .translation: "Run translation?"
     case .chat: "Send question?"
+    case .writeReply: "Ask for a draft?"
+    case .shareReply: "Choose a sharing app?"
     case .destination(let action): action.title
     case .phone(let action): action.title
     case .share: "Open the share sheet for this note?"
@@ -152,7 +156,8 @@ enum External: Equatable {
   var detail: String {
     switch self {
     case .translation(let request): request.detail
-    case .chat(let question): question.detail
+    case .chat(let question), .writeReply(let question): question.detail
+    case .shareReply(let body): "\(body)\n\nChoose the app and recipient yourself. Moot will not send or post."
     case .destination(let action): action.detail
     case .phone(let action): action.detail
     case .share(let value), .maps(let value), .replace(let value): value

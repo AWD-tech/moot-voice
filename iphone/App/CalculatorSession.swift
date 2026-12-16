@@ -1,30 +1,107 @@
 import SwiftUI
 import UIKit
 
-/// Development-only integration. Only a person in Moot can explicitly pair.
-/// No tokens on disk. A background task may finish a submitted operation but
-/// cannot authorize a new one. Loss of focus before dispatch cancels it.
+/// App Control restores a verified grant only. Reviews and commands never survive a lock.
 @MainActor final class CalculatorSession: ObservableObject {
+  struct Review {
+    let id = UUID()
+    let command: DeviceCommand
+    let window: ClosedRange<Date>
+    let deadline: ContinuousClock.Instant
+    fileprivate let done: @MainActor (String) -> Void
+  }
+
+  private static let clientName = "Moot on this iPhone"
   @Published private(set) var paired = false
   @Published private(set) var pairing = false
+  @Published private(set) var approvalWindow: ClosedRange<Date>?
   @Published private(set) var status = ""
-  private var expires = Date.distantPast
+  @Published private(set) var pendingReview: Review?
+  @Published fileprivate private(set) var reviewVoice: Voice?
+  @Published private(set) var running = false
   private var client: RunnerClient?
+  private var verifiedGrant = false
+  private var verifying = false
+  private var preparingAction = false
+  private var inForeground = true
+  private var active: Bool {
+    inForeground && UIApplication.shared.applicationState == .active && UIApplication.shared.isProtectedDataAvailable
+  }
+  private static let retrySeconds = [1, 2, 4, 8, 16]
+  private var approvalDeadline: ContinuousClock.Instant?
   private var expiry: Task<Void, Never>?
+  private var reviewExpiry: Task<Void, Never>?
   private var work: Task<Void, Never>?
   private var generation = UUID()
   private var allowance: UIBackgroundTaskIdentifier = .invalid
 
-  var available: Bool { paired && Date() < expires && client != nil }
+  var available: Bool { paired && client != nil }
+  var canReconnect: Bool { client != nil && !paired && !pairing }
+
+  var connectionIssue: String? {
+    if available { return nil }
+    if approvalWindow != nil { return "Pairing is pending. Review it in Moot Trial first." }
+    if pairing { return "Checking App Control. Ask again when it’s ready." }
+    guard client != nil else { return nil }
+    if !verifiedGrant { return "Finish checking the connection in Phone before trying again." }
+    return "Pairing is saved. Check that Moot Trial is running, then reconnect in Phone."
+  }
+
+  init() { resumePairing() }
+
+  // Tab changes and a new utterance invalidate commands, never a saved-key check.
+  func cancelCommand() {
+    cancelReview()
+    if running { cancel() }
+  }
+
+  func pauseChecks() {
+    inForeground = false
+    cancelReview()
+    if preparingAction {
+      work?.cancel()
+    } else if !running && client != nil {
+      // Leave an outstanding Allow/Deny request or an already-sent action alone.
+      cancel()
+    }
+  }
+
+  func becameActive() {
+    inForeground = true
+    resumePairing()
+  }
 
   func disconnect() {
+    let revoke = verifiedGrant ? client : nil
+    forgetPairing()
+    if let revoke {
+      let id = generation
+      status = "Forgot the local key. Open Moot Trial to remove its copy."
+      work = Task { [weak self] in
+        guard let self, self.active, self.generation == id else { return }
+        // Re-authenticate first so forgetting works after a helper restart.
+        guard (try? await revoke.call("moot_ready", timeout: 3)) != nil,
+          self.generation == id, self.active, !Task.isCancelled else { return }
+        let reply = try? await revoke.call("moot_disconnect", timeout: 3)
+        guard self.generation == id else { return }
+        self.status = reply?["status"]?.stringValue == "disconnected" ? "Pairing removed."
+          : "Forgot the local key. Open Moot Trial to remove its copy."
+      }
+    }
+  }
+
+  private func forgetPairing() {
+    suspendPairing()
+    TrialCredentialStore.clear()
+  }
+
+  func suspendPairing() {
     cancel()
-    pairing = false
     expiry?.cancel()
     expiry = nil
     paired = false
+    verifiedGrant = false
     client = nil
-    expires = .distantPast
     status = ""
   }
 
@@ -32,6 +109,18 @@ import UIKit
     generation = UUID()
     work?.cancel()
     work = nil
+    preparingAction = false
+    verifying = false
+    approvalDeadline = nil
+    cancelReview()
+    if pairing {
+      if approvalWindow != nil { expiry?.cancel() }
+      approvalWindow = nil
+      status = "Pairing cancelled."
+    } else if running {
+      status = "Stopped waiting. Check the other app before trying again."
+    }
+    running = false
     pairing = false
     finishAllowance()
   }
@@ -44,96 +133,450 @@ import UIKit
   }
 
   func pair() {
-    guard UIApplication.shared.applicationState == .active else { return }
-    disconnect()
+    guard active, !pairing, !running,
+      pendingReview == nil, client == nil else { return }
+    forgetPairing()
     let token = generation
+    let deadline = ContinuousClock.now + .seconds(120)
+    let start = Date()
+    approvalDeadline = deadline
+    approvalWindow = start...start.addingTimeInterval(120)
     pairing = true
-    status = "Approve only the Moot Calculator request in the notification."
+    status = "Open Moot Trial and tap Allow for Moot on this iPhone within 2 minutes. Or press and hold its notification and tap Allow. Then return to Moot."
+    expiry = Task { [weak self] in
+      do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+      guard let self, self.generation == token, self.approvalWindow != nil else { return }
+      self.forgetPairing()
+      self.status = "Pairing timed out. Start a new request."
+    }
     work = Task { [weak self] in
+      guard self?.generation == token, !Task.isCancelled, ContinuousClock.now < deadline else { return }
       let trial = RunnerClient()
       do {
-        _ = try await trial.pair(clientName: "Moot Calculator")
-        let ping = try await trial.call("moot_ready", timeout: 6)
-        guard let self, token == self.generation else { return }
-        guard ping["status"]?.stringValue == "moot-1" else { throw RunnerError.notPaired }
+        let grant = try await trial.pair(clientName: Self.clientName)
+        guard let self, self.generation == token, !Task.isCancelled else { return }
+        guard ContinuousClock.now < deadline else { throw RunnerError.timeout(method: "pair", seconds: 120) }
+        guard grant.clientName == Self.clientName else { throw RunnerError.notPaired }
+        self.expiry?.cancel()
+        self.approvalWindow = nil
+        self.approvalDeadline = nil
+        // Keep an unverified key in memory only, so a temporary drop can be retried.
         self.client = trial
         self.pairing = false
-        self.paired = true
-        self.expires = Date().addingTimeInterval(600)
-        self.status = "Calculator connected for 10 minutes."
-        self.expiry = Task { [weak self] in
-          do { try await Task.sleep(for: .seconds(600)) } catch { return }
-          self?.disconnect()
-          self?.status = "Pairing expired."
-        }
+        self.status = "Return to Moot to check the connection."
+        self.resumePairing()
       } catch {
-        guard let self, token == self.generation else { return }
-        self.disconnect()
-        self.status = "Couldn’t connect. Start Moot Trial from the Mac and approve pairing."
+        guard let self, self.generation == token else { return }
+        let expired = self.approvalWindow != nil && ContinuousClock.now >= deadline
+        self.pairingFailed(error, timedOut: expired)
       }
     }
   }
 
+  func resumePairing() {
+    guard active else { return }
+    // Resuming the app cannot restart the two-minute approval window.
+    if let deadline = approvalDeadline {
+      if ContinuousClock.now >= deadline {
+        forgetPairing()
+        status = "Pairing timed out. Start a new request."
+      }
+      return
+    }
+    guard !pairing, !verifying, !running, pendingReview == nil else { return }
+    if client == nil {
+      guard let saved = TrialCredentialStore.load() else { return }
+      guard saved.clientName == Self.clientName else { return }
+      client = RunnerClient(credentials: saved)
+      verifiedGrant = true
+    }
+    checkConnection(attempt: 0)
+  }
+
+  private func checkConnection(attempt: Int) {
+    guard active, let trial = client, !pairing, !verifying, !running, pendingReview == nil else { return }
+    work?.cancel()
+    generation = UUID()
+    let token = generation
+    verifying = true
+    if !paired {
+      pairing = true
+      status = "Checking saved pairing…"
+    }
+    work = Task { [weak self] in
+      guard let self, self.generation == token, !Task.isCancelled else { return }
+      guard self.active else { self.cancel(); return }
+      do { try await self.verify(trial, token: token) }
+      catch {
+        guard self.generation == token else { return }
+        self.pairingFailed(error)
+        self.retryIfOffline(error, attempt: attempt)
+      }
+    }
+  }
+
+  // Only authenticated readiness is retried. Never retry a pairing or an action.
+  private func retryIfOffline(_ error: Error, attempt: Int) {
+    switch error {
+    case RunnerError.timeout, RunnerError.unreachable: break
+    default: return
+    }
+    guard active, verifiedGrant, !paired, !running, !pairing,
+      let trial = client, Self.retrySeconds.indices.contains(attempt) else { return }
+    let token = generation
+    let delay = Self.retrySeconds[attempt]
+    status = "Paired. Moot Trial is offline. Checking again in \(delay) seconds."
+    work = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+      guard let self, self.generation == token, self.client === trial, self.verifiedGrant,
+        !self.paired, self.active, !Task.isCancelled else { return }
+      self.checkConnection(attempt: attempt + 1)
+    }
+  }
+
+  private func verify(_ trial: RunnerClient, token: UUID) async throws {
+    _ = try await trial.call("moot_ready", timeout: 6)
+    guard let credentials = await trial.credentials, credentials.clientName == Self.clientName
+    else { throw RunnerError.notPaired }
+    guard token == generation, client === trial, !Task.isCancelled else { return }
+    guard active else { cancel(); return }
+    let restoring = !paired
+    verifying = false
+    verifiedGrant = true
+    paired = true
+    pairing = false
+    if restoring {
+      status = TrialCredentialStore.save(credentials)
+        ? "Paired on this iPhone. App Control is ready."
+        : "Connected for this session. The key couldn’t be saved."
+    }
+  }
+
+  private func pairingFailed(_ error: Error, timedOut: Bool = false) {
+    if approvalWindow != nil { expiry?.cancel() }
+    approvalWindow = nil
+    approvalDeadline = nil
+    verifying = false
+    pairing = false
+    paired = false
+    if timedOut { status = "Pairing timed out. Start a new request."; return }
+    switch error {
+    case RunnerError.pairingDenied:
+      status = "Pairing was denied. No connection was made."
+    case RunnerError.pairingBusy(let seconds, _):
+      status = seconds > 0 ? "Pairing is busy. Try again in \(seconds) seconds." : "Another request is pending. Try again shortly."
+    case RunnerError.unauthorized(code: "auth_failed", message: _), RunnerError.notPaired,
+      RunnerError.rpc(code: -32099, message: _):
+      // An HTTP error can come from a temporarily locked or different helper.
+      // Never delete trusted credentials because of an unauthenticated response.
+      status = "Couldn’t verify the saved pairing. Check Moot Trial. If you revoked it, forget the old pairing."
+    case RunnerError.unauthorized(code: "ts_skew", message: _):
+      status = "Check the iPhone’s date and time, then reconnect."
+    case RunnerError.timeout:
+      status = client == nil ? "Pairing timed out. Try again." : "Moot Trial timed out. Try reconnecting."
+    case RunnerError.unreachable:
+      status = verifiedGrant ? "Paired. Moot Trial is offline. Start it again and reconnect."
+        : "Can’t reach Moot Trial. Start it from your Mac with the iPhone unlocked."
+    default:
+      status = "Couldn’t verify Moot Trial. Check the helper and try again."
+    }
+  }
+
+  func review(_ command: DeviceCommand, done: @escaping @MainActor (String) -> Void) {
+    guard available, !running, pendingReview == nil, command.valid,
+      command.app != .calculator, active
+    else { done("Return to Moot and check App Control."); return }
+    cancel()
+    let start = Date()
+    let review = Review(command: command, window: start...start.addingTimeInterval(30),
+      deadline: ContinuousClock.now + .seconds(30), done: done)
+    pendingReview = review
+    status = ""
+    reviewExpiry = Task { [weak self] in
+      do { try await Task.sleep(until: review.deadline, clock: .continuous) } catch { return }
+      self?.decide(review.id, confirm: false)
+    }
+  }
+
+  // Called synchronously after the original microphone request. Never arm a
+  // future command or reuse the recording that produced this review.
+  func markReviewSpoken() {
+    guard let review = pendingReview, reviewVoice == nil, active,
+      ContinuousClock.now < review.deadline, UserDefaults.standard.bool(forKey: "voiceReview")
+    else { return }
+    reviewVoice = Voice()
+  }
+
+  fileprivate func canListen(_ id: UUID, with voice: Voice) -> Bool {
+    guard let review = pendingReview, review.id == id, reviewVoice === voice else { return false }
+    return active && available && !running && ContinuousClock.now < review.deadline
+      && UserDefaults.standard.bool(forKey: "voiceReview")
+  }
+
+  fileprivate func endVoiceReview(_ voice: Voice) {
+    guard reviewVoice === voice else { return }
+    voice.onText = nil
+    voice.stop()
+    reviewVoice = nil
+  }
+
+  nonisolated static func voiceDecision(_ text: String) -> Bool? {
+    var words = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    // Recognition can add sentence punctuation. A question is ambiguous.
+    if words.last == "." || words.last == "!" { words.removeLast() }
+    switch words {
+    case "run once", "confirm": return true
+    case "cancel", "stop", "never mind", "nevermind": return false
+    default: return nil
+    }
+  }
+
+  func cancelReview() {
+    if let reviewVoice { endVoiceReview(reviewVoice) }
+    reviewExpiry?.cancel()
+    reviewExpiry = nil
+    pendingReview = nil
+  }
+
+  fileprivate func decide(_ id: UUID, confirm: Bool) {
+    guard let review = pendingReview, review.id == id else { return }
+    cancelReview()
+    guard confirm, ContinuousClock.now < review.deadline, available, active else {
+      status = ContinuousClock.now >= review.deadline ? "Review expired. Ask again." : "Request cancelled."
+      review.done(status)
+      return
+    }
+    execute(review.command, approvedUntil: review.deadline, done: review.done)
+  }
+
   func perform(_ command: DeviceCommand, done: @escaping @MainActor (String) -> Void) {
-    guard available, let client, command.app == .calculator, command.valid,
+    guard command.app == .calculator else { done("Confirm this request in Phone."); return }
+    execute(command, approvedUntil: nil, done: done)
+  }
+
+  private func execute(_ command: DeviceCommand, approvedUntil: ContinuousClock.Instant?,
+    done: @escaping @MainActor (String) -> Void)
+  {
+    guard !running, pendingReview == nil, available, let client, command.valid,
       UIApplication.shared.applicationState == .active,
       let encoded = try? JSONEncoder().encode(command)
-    else { done("Return to Moot and check pairing."); return }
+    else { done("Return to Moot and check App Control."); return }
     cancel()
     let token = generation
-    allowance = UIApplication.shared.beginBackgroundTask(withName: "Verify Calculator") { [weak self] in
+    let name = command.app.rawValue
+    running = true
+    preparingAction = true
+    status = "Checking \(name)…"
+    allowance = UIApplication.shared.beginBackgroundTask(withName: "Verify App Control") { [weak self] in
       Task { @MainActor in
-        guard let self, self.generation == token else { return }
+        guard let self, self.generation == token, self.running else { return }
         self.cancel()
-        done("Time expired. Check Calculator.")
+        self.status = "Time expired. Check \(name) before trying again."
+        done(self.status)
       }
     }
     work = Task { [weak self] in
       guard let self, self.generation == token else { return }
-      defer { if self.generation == token { self.finishAllowance() } }
-      guard self.available, UIApplication.shared.applicationState == .active else {
-        done("Request cancelled."); return
-      }
+      let message: String
+      var offline: Error?
       do {
-        let result = try await client.call("moot_calculator", [
+        guard self.active, self.available, !Task.isCancelled else { throw CancellationError() }
+        // A helper restart changes the instance even when the saved grant is valid.
+        _ = try await client.call("moot_ready", timeout: 4)
+        guard self.generation == token else { return }
+        let approved = command.app == .calculator || approvedUntil.map { ContinuousClock.now < $0 } == true
+        guard self.active, self.available, self.client === client, approved, !Task.isCancelled
+        else { throw CancellationError() }
+        self.preparingAction = false
+        let result = try await client.call("moot_action", [
           "operation": .string(encoded.base64EncodedString()),
           "sent": .string(String(Date().timeIntervalSince1970))
         ], timeout: 24)
         guard self.generation == token else { return }
-        switch result["status"]?.stringValue {
-        case "opened" where command == .show(.calculator): done("Calculator opened.")
-        case "calculated" where command.arithmetic != nil:
-          if let math = command.arithmetic { done("Calculator showed \(math.result).") }
-        case "notClear": done("Calculator isn’t clear. I left it unchanged.")
-        case "blocked": done("Check that Moot is active and the phone is unlocked.")
-        default: done("I couldn’t verify the result. Check Calculator.")
-        }
+        message = Self.receipt(result, command: command)
       } catch {
         guard self.generation == token else { return }
-        switch error {
-        case RunnerError.rpc: done("The helper couldn’t complete that step. Check Calculator.")
-        case RunnerError.timeout: done("Verification timed out. Check Calculator before trying again.")
-        default:
-          self.disconnect()
-          done("Couldn’t reach Moot Trial. Check pairing in Phone.")
+        if self.preparingAction {
+          if Task.isCancelled || error is CancellationError {
+            message = "Request cancelled. Ask again in Moot."
+          } else {
+            self.paired = false
+            offline = error
+            message = "Couldn’t verify Moot Trial. No command was sent. Check App Control in Phone."
+          }
+        } else {
+          switch error {
+          case RunnerError.unauthorized(code: "auth_failed", message: _), RunnerError.notPaired,
+            RunnerError.rpc(code: -32099, message: _):
+            self.paired = false
+            message = "Check the connection in Phone. The command won’t repeat."
+          case RunnerError.unauthorized(code: "ts_skew", message: _):
+            message = "Check the iPhone’s date and time, then try again."
+          case RunnerError.rpc:
+            message = "The helper couldn’t complete that step. Check \(name)."
+          case RunnerError.timeout:
+            self.paired = false
+            offline = error
+            message = "Verification timed out. Check \(name) before trying again."
+          case RunnerError.unreachable:
+            self.paired = false
+            offline = error
+            message = "Lost contact with Moot Trial. Check \(name) before reconnecting."
+          default:
+            message = "Couldn’t verify the helper’s reply. Check \(name)."
+          }
         }
       }
+      self.preparingAction = false
+      self.finishAllowance()
+      self.running = false
+      self.status = message
+      if let offline { self.retryIfOffline(offline, attempt: 0) }
+      done(message)
+    }
+  }
+
+  nonisolated static func receipt(_ result: [String: JSONValue], command: DeviceCommand) -> String {
+    let name = command.app.rawValue
+    let unverified = "Couldn’t verify the result. Check \(name)."
+    guard command.valid else { return unverified }
+    switch result["status"]?.stringValue {
+    case "opened", "navigated", "calculated":
+      guard result["target"]?.stringValue == command.app.bundle else {
+        return "The helper didn’t confirm the requested app. Check \(name)."
+      }
+      switch (command, result["status"]?.stringValue) {
+      case (.show, "opened"): return "\(name) opened."
+      case (.clock(let page), "navigated"): return "Clock showed \(page.rawValue)."
+      case (.sum, "calculated"), (.product, "calculated"), (.quotient, "calculated"):
+        guard let math = command.arithmetic else { return unverified }
+        return "Calculator showed \(math.result)."
+      default: return unverified
+      }
+    case "notClear": return "Calculator isn’t clear. I left it unchanged."
+    case "blocked": return "Keep Moot active and unlock the phone before trying again."
+    case "operator": return "Couldn’t verify the operation in Calculator. Check its display."
+    case "digit": return "Couldn’t enter a digit safely. Check Calculator."
+    case "display": return "Couldn’t verify the number on Calculator’s display."
+    case "equals": return "Couldn’t verify the final result in Calculator."
+    case "unverified":
+      if case .clock(let page) = command { return "Couldn’t verify \(page.rawValue) in Clock." }
+      return "Couldn’t verify that \(name) opened. Check the app before trying again."
+    default: return unverified
     }
   }
 }
 
 struct TrialSection: View {
   @ObservedObject var session: CalculatorSession
+  @Environment(\.scenePhase) private var scene
+  @AppStorage("voiceReview") private var voiceReview = false
   var body: some View {
     Section {
-      if session.paired || session.pairing {
-        Button(session.paired ? "Disconnect Calculator" : "Cancel pairing") { session.disconnect() }
+      if let review = session.pendingReview {
+        Text(review.command.summary).font(.headline)
+        HStack {
+          Text("Review expires in")
+          Spacer()
+          Text(timerInterval: review.window, countsDown: true, showsHours: false)
+            .monospacedDigit().frame(width: 56)
+        }
+        if voiceReview, let voice = session.reviewVoice {
+          AppReviewSpeech(session: session, voice: voice, review: review).id(review.id)
+        }
+        Button("Confirm") { session.decide(review.id, confirm: true) }
+          .accessibilityHint(review.command.summary)
+        Button("Cancel", role: .cancel) { session.decide(review.id, confirm: false) }
+      } else if session.paired {
+        Button("5 times 5 in Calculator") { session.perform(.product(5, 5)) { _ in } }
+          .disabled(session.running)
+        Button("Forget pairing", role: .destructive) { session.disconnect() }
+      } else if session.pairing {
+        if session.approvalWindow != nil {
+          Button("Cancel pairing") { session.cancel() }
+        } else {
+          Button("Cancel connection check") { session.cancel() }
+        }
+      } else if session.canReconnect {
+        Button("Reconnect App Control") { session.resumePairing() }
+        Button("Forget pairing", role: .destructive) { session.disconnect() }
       } else {
-        Button("Pair Calculator helper") { session.pair() }
+        Button("Pair App Control") { session.pair() }
       }
-      if !session.status.isEmpty { Text(session.status) }
-    } header: { Text("Calculator trial") } footer: {
-      Text("Start Moot Trial once from a Mac with Developer Mode enabled. Pairing lets Moot open Calculator and use its keys. Only approve a request you started. The key stays in memory.")
+      if !session.status.isEmpty {
+        Text(session.status).accessibilityIdentifier("appControlStatus")
+      }
+      if let window = session.approvalWindow {
+        HStack {
+          ProgressView()
+          Text("Waiting for approval")
+          Spacer()
+          Text(timerInterval: window, countsDown: true, showsHours: false)
+            .monospacedDigit().frame(width: 56)
+        }
+      }
+    } header: { Text(session.pendingReview == nil ? "App Control" : "Review app request") } footer: {
+      Text("Start Moot Trial from your Mac. Pairing stays on this iPhone until you forget it. If the helper stops, start it again. Calculator can open and use its keys directly. Other supported apps and Clock tabs need your confirmation each time.")
     }
+    .onChange(of: scene) { _, phase in
+      if phase != .active { session.cancelReview() }
+    }
+  }
+}
+
+private struct AppReviewSpeech: View {
+  @ObservedObject var session: CalculatorSession
+  @ObservedObject var voice: Voice
+  let review: CalculatorSession.Review
+  @Environment(\.scenePhase) private var scene
+  @AppStorage("readReplies") private var aloud = true
+  @AppStorage("speed") private var speed = 0.49
+  @State private var feedback = ""
+  @State private var ready = false
+
+  var body: some View {
+    VStack(alignment: .leading) {
+      Button {
+        if voice.listening { voice.finish() } else { listen() }
+      } label: {
+        Label(voice.listening ? "Say “Run once”, “Confirm” or “Cancel”" : "Speak confirmation",
+          systemImage: voice.listening ? "waveform" : "mic")
+      }.disabled(!ready)
+      if !feedback.isEmpty || !voice.status.isEmpty {
+        Text(voice.status.isEmpty ? feedback : voice.status).font(.footnote)
+      }
+    }
+    .onDisappear { session.endVoiceReview(voice) }
+    .task(id: review.id) {
+      guard !Task.isCancelled, scene == .active, session.canListen(review.id, with: voice) else { return }
+      if aloud {
+        // The prompt itself contains no approval phrase.
+        voice.speak(review.command.summary + "?", rate: Float(speed))
+        while voice.speaking {
+          do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+          guard scene == .active, session.canListen(review.id, with: voice) else { return }
+        }
+      }
+      do { try await Task.sleep(for: .milliseconds(460)) } catch { return }
+      guard !Task.isCancelled, scene == .active, session.canListen(review.id, with: voice) else { return }
+      ready = true
+      if voice.status.isEmpty { listen() }
+    }
+  }
+
+  private func listen() {
+    guard scene == .active, session.canListen(review.id, with: voice),
+      !voice.speaking, !voice.listening else { return }
+    feedback = ""
+    voice.onText = { text in
+      guard scene == .active, session.canListen(review.id, with: voice) else { return }
+      voice.onText = nil
+      guard let confirm = CalculatorSession.voiceDecision(text) else {
+        feedback = "No action taken. Say only “Run once”, “Confirm” or “Cancel”."
+        return
+      }
+      session.decide(review.id, confirm: confirm)
+    }
+    voice.toggle(requireFinal: true)
   }
 }

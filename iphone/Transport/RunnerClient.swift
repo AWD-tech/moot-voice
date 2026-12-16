@@ -1,4 +1,4 @@
-// Modified by Moot. Localhost only, ephemeral keys, no redirects, two RPC methods.
+// Modified by Moot. Localhost only, device-bound grants, no redirects, closed RPC allowlist.
 import Foundation
 
 /// A client for the iCTRL runner: the XCUITest process on the phone that reads the screen and
@@ -15,7 +15,8 @@ public actor RunnerClient {
     private let baseURL: URL?
     private let session: URLSession
     private var nextRequestID = 1
-    public init() {
+    private var instance: String?
+    public init(credentials: RunnerCredentials? = nil) {
         let host = "127.0.0.1"
         let port = 8200
         var components = URLComponents()
@@ -24,7 +25,7 @@ public actor RunnerClient {
         components.port = port
         self.address = "\(host):\(port)"
         self.baseURL = components.url
-        self.credentials = nil
+        self.credentials = credentials
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
@@ -37,18 +38,19 @@ public actor RunnerClient {
 
     /// Asks the runner for a key with the plain grant (`{"client_name": …, "plain": true}`), which
     /// it accepts only over loopback. Blocks until the user taps Allow or Deny on the phone; the
-    /// runner refuses on its own after 60 seconds, and this waits up to 90. The client uses the new
+    /// runner refuses on its own after 120 seconds, and this waits up to 135. The client uses the new
     /// credentials for every later call; store them to skip pairing next time.
     public func pair(clientName: String) async throws -> RunnerCredentials {
         let request: JSONValue = ["client_name": .string(clientName), "plain": true]
         let (status, body) = try await Self.post("pair", body: try JSONEncoder().encode(request), session: session,
-                                                 baseURL: baseURL, address: address, method: "pair", timeout: 90)
+                                                 baseURL: baseURL, address: address, method: "pair", timeout: 135)
         guard status == 200 else { throw Self.httpError(status: status, body: body) }
         guard let grant = try? JSONDecoder().decode(PairGrant.self, from: body),
               let key = Data(hexString: grant.token), key.count == 32 else {
             throw RunnerError.invalidResponse("the pairing reply carries no 32-byte key")
         }
         let granted = RunnerCredentials(key: key, clientName: grant.clientName ?? clientName)
+        instance = nil
         credentials = granted
         return granted
     }
@@ -63,13 +65,26 @@ public actor RunnerClient {
     ///   phone, and the transport errors described on `RunnerError`.
     public func call(_ method: String, _ params: [String: JSONValue] = [:],
                      timeout: TimeInterval = 30) async throws -> [String: JSONValue] {
-        guard ["moot_ready", "moot_calculator"].contains(method) else { throw RunnerError.notAPhoneAction(method) }
+        guard ["moot_ready", "moot_action", "moot_disconnect"].contains(method) else { throw RunnerError.notAPhoneAction(method) }
         try Task.checkCancellation()
         guard let credentials else { throw RunnerError.notPaired }
-        let request = RPCRequest(method: method, params: params, id: nextRequestID)
+        var arguments = params
+        if method != "moot_ready" {
+            guard let instance else { throw RunnerError.notPaired }
+            arguments["instance"] = .string(instance)
+        }
+        let request = RPCRequest(method: method, params: arguments, id: nextRequestID)
         nextRequestID += 1
-        return try await Self.exchange(request, credentials: credentials, session: session,
+        let response = try await Self.exchange(request, credentials: credentials, session: session,
                                        baseURL: baseURL, address: address, timeout: timeout)
+        if method == "moot_ready" {
+            guard response["status"]?.stringValue == "moot-3",
+              let fresh = response["instance"]?.stringValue, UUID(uuidString: fresh) != nil
+            else { throw RunnerError.invalidResponse("Helper could not confirm saved pairing.") }
+            instance = fresh
+        }
+        if method == "moot_disconnect" { instance = nil }
+        return response
     }
 
     // MARK: - Transport

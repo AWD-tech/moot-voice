@@ -37,6 +37,8 @@ import SwiftUI
   private var exchange = TextExchange()
   private var shortcutExpiry: Task<Void, Never>?
   private var handoff = UUID()
+  @Published var replyDraft: ReplyDraft?
+  private var writingVia: (ChatProvider, String)?
   private var waitingTranslation: TranslationRequest?
   private var recentTranslation: RecentTranslation?
   private var forgetTranslation: Task<Void, Never>?
@@ -58,6 +60,7 @@ import SwiftUI
     shortcutExpiry = nil
     handoff = UUID()
     waitingTranslation = nil
+    writingVia = nil
     exchange.cancel()
     waitingForShortcut = false
   }
@@ -65,7 +68,14 @@ import SwiftUI
     guard !busy, offer == nil, sheet == nil, !settings else { return }
     if let response = exchange.receive(url) {
       let translation = waitingTranslation
+      let writer = writingVia
       endShortcut()
+      if let writer {
+        guard provider == writer.0, providerShortcut == writer.1 else { return }
+        if case .answer(let text) = response { acceptDraft(text) }
+        else { reply(response.text, read: false) }
+        return
+      }
       if let translation {
         guard bindings.contains(translation.binding) else { return }
         request = "\(translation.language) · \(translation.binding.name)"
@@ -84,13 +94,14 @@ import SwiftUI
     guard !waitingForShortcut, let status = phone.handle(url) else { return }
     reply(status, read: false)
   }
-  private func ask(_ question: ChatRequest) {
+  private func ask(_ question: ChatRequest, drafting: Bool = false) {
     guard provider == question.provider, providerShortcut == question.name,
       let url = exchange.begin(question)
     else {
       reply("Check the chat shortcut in Settings.", read: false)
       return
     }
+    if drafting { writingVia = (provider, providerShortcut) }
     launch(url)
   }
   private func translate(_ request: TranslationRequest) {
@@ -141,11 +152,13 @@ import SwiftUI
   }
   func foreground() {
     away = false
+    calculator.becameActive()
     if let receipt = calculatorResult { answer = receipt; calculatorResult = nil }
     presentDraft()
   }
   func protect() {
-    calculator.disconnect()
+    calculator.suspendPairing()
+    replyDraft = nil
     calculatorResult = nil
     cancel()
     clearImage()
@@ -264,7 +277,10 @@ import SwiftUI
       }
       guard !self.away else { return }
       self.send(text)
-      if self.voiceReview { self.spokenReview = self.offer?.id }
+      if self.voiceReview {
+        self.spokenReview = self.offer?.id
+        self.calculator.markReviewSpoken()
+      }
     }
   }
   func save() {
@@ -288,7 +304,7 @@ import SwiftUI
     interrupt()
   }
   private func interrupt() {
-    calculator.cancel()
+    calculator.cancelCommand()
     calculatorResult = nil
     endShortcut()
     phone.invalidate()
@@ -321,6 +337,8 @@ import SwiftUI
   private var answerFromImage = false
   func background() {
     away = true
+    calculator.pauseChecks()
+    replyDraft = nil
     forgetSource()
     if !capture.leave(recording: voice.capturing) { cancelLocal() }
     clearImage()
@@ -348,6 +366,7 @@ import SwiftUI
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
     let source = recentTranslation?.text(at: Date())
+    let draftCommand = ReplyDraft.parse(text, editing: replyDraft != nil)
     cancel()
     input = ""
     selected = 0
@@ -356,6 +375,26 @@ import SwiftUI
       reply("Use a shorter request.")
       return
     }
+    if let draftCommand {
+      request = "Reply draft"
+      switch draftCommand {
+      case .edit:
+        replyDraft = replyDraft ?? ReplyDraft()
+        reply("Paste or dictate the message to answer. I can’t read an unseen conversation.", read: false)
+      case .suggest(let source):
+        replyDraft = ReplyDraft(source: source)
+        suggestReply()
+      case .literal(let body):
+        replyDraft = ReplyDraft(body: body)
+        routeDraft(share: false)
+      case .messages: routeDraft(share: false)
+      case .share: routeDraft(share: true)
+      case .discard: replyDraft = nil; reply("Draft discarded.", read: false)
+      case .invalid: reply("Use one short line without passwords or codes.", read: false)
+      }
+      return
+    }
+    replyDraft = nil
     if Request.parse(text) != .stop, let binding = ShortcutBinding.resolve(text, in: bindings) {
       review(.phone(binding))
       return
@@ -390,6 +429,16 @@ import SwiftUI
       if supervised {
         deviceRequest = action
         selected = 3
+      } else if action.app != .calculator && calculator.available {
+        calculator.review(action) { [weak self] message in
+          guard let self else { return }
+          if self.away { self.calculatorResult = message }
+          else { self.reply(message, read: false) }
+        }
+        if calculator.pendingReview != nil {
+          reply("Review the request in Phone.", read: false)
+          selected = 3
+        }
       } else if action.app == .calculator && calculator.available &&
           text.localizedCaseInsensitiveContains("calculator") {
         busy = true
@@ -400,16 +449,23 @@ import SwiftUI
           if self.away { self.calculatorResult = message }
           else { self.reply(message, read: false) }
         }
+      } else if let issue = calculator.connectionIssue,
+        action.app != .calculator || text.localizedCaseInsensitiveContains("calculator") {
+        if let math = action.arithmetic {
+          reply("\(math.expression) = \(math.result) in Moot. Calculator stayed closed. \(issue)")
+        } else {
+          reply(issue)
+        }
       } else if let math = action.arithmetic {
         let status =
           text.localizedCaseInsensitiveContains("calculator")
           ? " Calculated in Moot. I didn’t open Calculator." : ""
         reply("\(math.expression) = \(math.result)\(status)")
       } else if action == .show(.calculator) {
-        reply("Open Calculator with a linked shortcut or pair the Calculator helper in Phone.")
+        reply("Open Calculator with a linked shortcut or choose Pair App Control in Phone.")
       } else if case .show(let app) = action {
         reply(
-          "With Apple Voice Control on, say “Open \(app.rawValue)”. Or link this request to an Open App shortcut in Phone."
+          "To open \(app.rawValue), pair App Control in Phone or link an Open App shortcut."
         )
       } else {
         reply(
@@ -422,6 +478,7 @@ import SwiftUI
     let command = Request.parse(text)
     switch command {
     case .stop:
+      calculator.cancel()
       voice.cue(.stop)
       reply("Stopped.", read: false)
     case .slower, .faster:
@@ -556,8 +613,25 @@ import SwiftUI
     switch action {
     case .translation(let translation): translate(translation)
     case .chat(let question): ask(question)
+    case .writeReply(let question):
+      guard replyDraft?.prompt == question.text, replyDraft?.body == "" else {
+        reply("Your draft changed. Review it again.", read: false)
+        return
+      }
+      ask(question, drafting: true)
+    case .shareReply(let body):
+      guard replyDraft?.body == body, ReplyDraft.valid(body) else {
+        reply("Your draft changed. Review it again.", read: false)
+        return
+      }
+      approvedSheet = .share(body)
+      reply("Choose where to share your draft.", read: false)
     case .destination(let destination):
       if case .draft(let kind, let text) = destination {
+        if kind == .message, let draft = replyDraft, draft.body != text {
+          reply("The draft changed. Review it again.", read: false)
+          return
+        }
         if kind == .message && !MFMessageComposeViewController.canSendText() {
           reply("Messages is unavailable on this device.")
           return
@@ -575,12 +649,15 @@ import SwiftUI
         return
       }
       let activeID = generation
-      UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+      let options: [UIApplication.OpenExternalURLOptionsKey: Any] =
+        destination.requiresInstalledApp ? [.universalLinksOnly: true] : [:]
+      UIApplication.shared.open(url, options: options) { [weak self] opened in
         guard let self, self.generation == activeID else { return }
         self.reply(
           opened
             ? "iOS accepted the request. Check the destination."
-            : "iOS couldn’t open the destination.", read: false)
+            : (destination.requiresInstalledApp ? "The app didn’t accept this search. No browser was opened."
+              : "iOS couldn’t open the destination."), read: false)
       }
     case .phone(let action):
       let activeID = generation
@@ -664,6 +741,54 @@ import SwiftUI
       }
     }
   }
+  func routeDraft(share: Bool) {
+    guard !busy, !waitingForShortcut, let body = replyDraft?.body, ReplyDraft.valid(body) else {
+      reply("Enter one short reply without codes or secrets.", read: false)
+      return
+    }
+    review(share ? .shareReply(body) : .destination(.draft(.message, body)))
+  }
+
+  private func acceptDraft(_ text: String) {
+    let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard ReplyDraft.valid(body) else {
+      reply("The suggested reply needs editing. Try a shorter message without sensitive details.", read: false)
+      return
+    }
+    // Provider output stays inert. Only a new user instruction can open an editor.
+    replyDraft = ReplyDraft(body: body)
+    reply("Check the draft. Say “Use this in Messages” or “Share this reply”.", read: false)
+  }
+
+  func suggestReply() {
+    guard !busy, !waitingForShortcut, replyDraft?.body == "",
+      let prompt = replyDraft?.prompt else {
+      reply("Use a short message without codes. Clear any previous draft first.", read: false)
+      return
+    }
+    if provider.external {
+      let chat = ChatRequest(provider: provider, name: providerShortcut, text: prompt)
+      guard chat.valid else { showProviderSetup = true; reply("Check your chat shortcut.", read: false); return }
+      review(.writeReply(chat))
+    } else if #available(iOS 26, macCatalyst 26, *), provider == .apple, available {
+      busy = true
+      let id = generation
+      work = Task {
+        defer { if generation == id { busy = false } }
+        do {
+          let result = try await LanguageModelSession().respond(to: prompt)
+          guard generation == id, replyDraft?.prompt == prompt, replyDraft?.body == "" else { return }
+          acceptDraft(result.content)
+        } catch {
+          if generation == id { reply("Couldn’t draft a reply.", read: false) }
+        }
+      }
+    } else {
+      showProviderSetup = true
+      reply("Choose a provider for suggestions or dictate your own reply.", read: false)
+    }
+  }
+
   private func converse(_ question: String) {
     guard Snapshot.canReadAloud(question) else {
       reply("This may contain private information. Remove codes or secrets first.", read: false)

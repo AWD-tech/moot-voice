@@ -25,6 +25,7 @@ struct ControlView: View {
           }
           ForEach(
             [
+              "Open iMessage", "Draft a reply", "Open Instagram", "Search YouTube for piano lessons",
               "Walking directions to Union Station", "Search Apple Music for Debussy",
               "Draft message I’m on my way", "Draft event Team lunch",
               "Remind me to bring my charger", "Search the App Store for GarageBand",

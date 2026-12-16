@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare or build the separate, unsigned Moot Calculator test runner.
+"""Prepare or build the separate, unsigned Moot App Control test runner.
 
 Run iphone/Scripts/build-trial with Git, Python 3, XcodeGen and the iOS SDK.
 The first run fetches the pinned Stardive checkout into .build/stardive.
@@ -62,7 +62,10 @@ def patch(path, edits):
 def prepare(out):
     export(out)
     tests = out / "iCTRLUITests"
-    for source in (PHONE / "Helper/Calculator.swift", PHONE / "Lab/DeviceCommand.swift"):
+    for obsolete in ("KeychainStore.swift", "TokenFileStore.swift"):
+        (out / "iCTRLKit" / obsolete).unlink()
+    for source in (PHONE / "Helper/Calculator.swift", PHONE / "Helper/Pairing.swift",
+                   PHONE / "Helper/TrialTrust.swift", PHONE / "Lab/DeviceCommand.swift"):
         shutil.copyfile(source, tests / source.name)
     (out / "Stub.swift").write_text("import UIKit\n@main final class Host: UIResponder, UIApplicationDelegate {}\n")
     patch(out / "project.yml", [
@@ -92,36 +95,169 @@ def prepare(out):
         (('        // Handle "Enable Remote Access"', "        // Handle auth request responses."), ""),
         (("    private func enableRemoteAccess() {", "    /// Decide how to announce remote access"), ""),
         ("        lines.append(L10n.t(remoteAccessEnabled ? .longPressNearbyOrStop : .longPressRemoteOrStop))\n", ""),
-        # Tapping the notification body must never count as pressing Allow.
-        (("        case UNNotificationDefaultActionIdentifier:", "        case UNNotificationDismissActionIdentifier:"), ""),
+        # Route notification taps and explicit actions through the same
+        # single-use request in Helper/Pairing.swift, on the main thread.
+        (("    private var pendingAuthCompletions:", "    /// Live per-connection video streamers"), ""),
+        ("        setupNotifications()\n",
+         "        setupNotifications()\n        DispatchQueue.main.async { TrialPairing.shared.start() }\n"),
+        (("        // Handle auth request responses.", "    func userNotificationCenter(\n        _ center: UNUserNotificationCenter,\n        willPresent"), """        if requestID.hasPrefix("auth-") {
+            DispatchQueue.main.async {
+                if actionID == UNNotificationDefaultActionIdentifier {
+                    TrialPairing.shared.review(requestID)
+                } else {
+                    TrialPairing.shared.answer(requestID, allow: actionID == Self.allowActionID)
+                }
+            }
+        }
+        completionHandler()
+    }
+
+"""),
+        (("    private func sendAuthNotification(", "    /// How many addresses a notification will list"), ""),
+        (("// MARK: - AuthManagerDelegate", "extension String {"), ""),
         (callback, callback + """
-            // Moot development build. Limit RPC and launches to the on-phone demo.
-            guard method == "moot_calculator" || method == "moot_ready" else {
-                completion(nil,.internalError)
+            // Readiness and disconnection never enter the UI action queue.
+            guard method == "moot_action" else {
+                completion(nil, .methodNotFound)
                 return
             }
 """),
-        ("else if let handler = self.actionHandler {", "else if self.actionHandler != nil {"),
-        ("result = handler.dispatch(method: method, params: params)",
-         'result = (method == "moot_ready" ? ["status": .string("moot-1")] : CalculatorTrial.run(params), nil)'),
+        # An action can wait in the main queue while its grant is revoked.
+        (('                    if method == "config" {', "                        let reason = ObjCException.catching {"),
+         """                    if params?["instance"]?.stringValue == TrialTrust.instance,
+                       let id = params?["__mootSessionID"]?.stringValue,
+                       let grant = AuthManager.shared.activeSessions.first(where: { $0.id == id }),
+                       Date() >= grant.grantedAt, !grant.isExpired,
+                       params?["__mootExpiresAt"]?.stringValue == String(grant.expiresAt.timeIntervalSince1970) {
+"""),
+        ("result = handler.dispatch(method: method, params: params)", "result = (CalculatorTrial.run(params), nil)"),
         ("if Self.mainThreadMethods.contains(method) && !Thread.isMainThread",
-         'if method == "moot_calculator" && !Thread.isMainThread'),
-        # Calculator stops after 17 seconds. The client waits for 24.
-        ("let budget = Self.rpcBudget(for: method, params: params)",
-         'let budget = method == "moot_calculator" ? 20.0 : Self.rpcBudget(for: method, params: params)'),
+         'if method == "moot_action" && !Thread.isMainThread'),
+        ("let budget = Self.rpcBudget(for: method, params: params)", "let budget: TimeInterval = 20"),
     ])
-    # Match the phone's ten-minute, memory-only grant. Keep lastActiveAt
-    # fixed at creation so further requests cannot extend the expiry.
+    # Keep diagnostics in memory. Only the approved grant goes to Keychain.
+    patch(tests / "LogBuffer.swift", [
+        (("    /// Directory where daily log files live", "    /// Cached handle for today's file"),
+         "    // Modified for Moot. No log directory on disk.\n    private let logsDirectory: URL? = nil\n\n"),
+    ])
+    patch(out / "iCTRLKit/RPCTypes.swift", [
+        (("/// Expiry is idle-based:", "struct AuthSession:"),
+         "/// Modified for Moot. Only explicit revocation or replacement ends approval.\n"),
+        (('    /// "Expiry if never used again"', "    enum CodingKeys: String, CodingKey {\n        case id"),
+         "    var expiresAt: Date { .distantFuture }\n    var isExpired: Bool { false }\n\n"),
+    ])
     patch(out / "iCTRLKit/AuthManager.swift", [
-        (("    /// A session expires only", "    /// Max sessions to keep"),
-         "    // Modified for Moot. No saved credentials or sliding expiry.\n    static let inactivityWindow: TimeInterval = 600\n"),
-        ("        loadFromKeychain()\n", ""),
-        (("    /// One-shot pairing bypass", "    /// Pairing state:"), ""),
-        (("    /// Arm a ONE-SHOT", "    func requestAuth("), ""),
+        (("    /// A session expires only", "    /// Hard cap on remembered nonces"),
+         "    // Modified for Moot. Only the approved device-local client can act.\n"),
+        ("static let approvalTimeout: TimeInterval = 60", "static let approvalTimeout: TimeInterval = 120"),
+        (("    /// How often a sliding", "    weak var delegate:"), ""),
+        (("    private var sessions:", "    /// Pairing state:"), """    private let lock = NSLock()
+    private var consentPending = false
+    private var revocationPending = false
+    // An approved but unsaved key can seal one failure response, never act.
+    private var failedSave: AuthSession?
+"""),
+        (("    private var lastPersistedUse:", "    func requestAuth("), """    private init() {}
+
+    var needsRevocationRetry: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return revocationPending
+    }
+
+    var activeSessions: [AuthSession] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !revocationPending, let grant = TrialTrust.load() else { return [] }
+        return [grant]
+    }
+
+    // Caller holds lock. Never restore the old multi-client file or Keychain.
+    private func record(for id: String) -> AuthSession? {
+        if let failed = failedSave, Date().timeIntervalSince(failed.grantedAt) >= Self.approvalTimeout {
+            failedSave = nil
+        }
+        if let failed = failedSave, failed.id == id { return failed }
+        guard !revocationPending, let grant = TrialTrust.load(), grant.id == id else { return nil }
+        return grant
+    }
+
+"""),
+        ("        var slot = pairSlots[local] ?? PairSlot()\n        if slot.pending {", """        guard local, !nearby, clientName == TrialTrust.clientName else {
+            lock.unlock()
+            completion(.denied)
+            return
+        }
+        var slot = pairSlots[local] ?? PairSlot()
+        if slot.pending {"""),
+        ("        slot.pending = true", "        consentPending = true\n        slot.pending = true"),
         (("        if !nearby && takeSingleAutoApproval()", "        guard let delegate = delegate"), ""),
-        ("now.timeIntervalSince(session.lastActiveAt) > Self.inactivityWindow", "now >= session.expiresAt || now < session.grantedAt"),
-        ("        session.lastActiveAt = now\n", ""),
-        (("    // MARK: - Persistence", "\n}\n\n// MARK: - ISO8601"), "    private func persist() {}"),
+        (("        let session = approved ?", "        var slot = pairSlots[local] ?? PairSlot()\n        slot.pending = false"),
+         """        lock.lock()
+        let session = approved && consentPending ? createSession(clientName: clientName) : nil
+        consentPending = false
+"""),
+        (("        lock.lock()\n        sessions[session.id] = session", "        return session\n    }"),
+         """        guard TrialTrust.load()?.id != session.id else { return nil }
+        if TrialTrust.save(session) {
+            failedSave = nil
+            revocationPending = false
+            seenNonces.removeAll()
+        } else {
+            failedSave = session
+        }
+"""),
+        ("-> (tokId: String, plaintext: String, seal: (String) -> String)",
+         "-> (tokId: String, plaintext: String, seal: (String) -> String, storageFailed: Bool)"),
+        (("        let record = sessions[p.tokId]", "        guard abs(now.timeIntervalSince1970"),
+         """        let record = self.record(for: p.tokId)
+        lock.unlock()
+        guard let session = record else {
+            throw SecureEnvelope.Failure(code: "auth_failed", message: "Pair again in Moot.")
+        }
+        let now = Date()
+"""),
+        (('        guard let key = session.key else {', '        let plaintext = try SecureEnvelope.open(p, key: key)'),
+         """        guard let key = session.key else {
+            throw SecureEnvelope.Failure(code: "auth_failed", message: "Pair again in Moot.")
+        }
+"""),
+        # A disconnect or replacement can race envelope verification. Re-read
+        # under the lock and never write an old snapshot back to storage.
+        (("        // Authentic — now consume", "        var seen = seenNonces[p.tokId]"), """        lock.lock()
+        guard let current = self.record(for: p.tokId), current.keyHex == session.keyHex else {
+            lock.unlock()
+            throw SecureEnvelope.Failure(code: "auth_failed", message: "Pair again in Moot.")
+        }
+        let storageFailed = failedSave?.id == p.tokId
+        if storageFailed { failedSave = nil }
+"""),
+        (("        session.lastActiveAt = now", "        let seal: (String) -> String"), "        lock.unlock()\n\n"),
+        ("return (p.tokId, plaintext, seal)", "return (p.tokId, plaintext, seal, storageFailed)"),
+        (("    // MARK: - Stream tickets", "\n}\n\n// MARK: - ISO8601"), """    func consumeStreamTicket(_ ticket: String) -> Bool { false }
+
+    @discardableResult
+    func revokeSession(id: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard TrialTrust.load()?.id == id else { return false }
+        return clearApproval()
+    }
+
+    @discardableResult
+    func revokeAll() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return clearApproval()
+    }
+
+    private func clearApproval() -> Bool {
+        consentPending = false
+        failedSave = nil
+        seenNonces.removeAll()
+        revocationPending = !TrialTrust.remove()
+        return !revocationPending
+    }"""),
     ])
     patch(out / "iCTRLKit/JSONRPCServer.swift", [
         ("// Modified by the Stardive project", "// Modified for Moot. Reject generic RPC including stream tickets.\n// Modified by the Stardive project"),
@@ -130,8 +266,67 @@ def prepare(out):
         switch (method, path) {
 """),
         (('        case ("OPTIONS", _):', '        default:\n            sendHTTPResponse(connection: connection, status: 404'), ""),
-        ('guard rpcRequest.jsonrpc == "2.0" else {',
-         'guard rpcRequest.jsonrpc == "2.0", ["moot_ready","moot_calculator"].contains(rpcRequest.method) else {'),
+        (("        let isPlain = obj", "        AuthManager.shared.requestAuth("), """        guard isLoopback, !nearby, clientName == TrialTrust.clientName,
+              obj["plain"] as? Bool == true, obj["pub"] == nil else {
+            sendPairError(connection, status: 403, code: "pair_denied", message: "Pair from Moot on this iPhone.")
+            return
+        }
+        let fingerprint: String? = nil
+"""),
+        (("            // Informational only: real expiry", "            if let data = try? JSONSerialization.data(withJSONObject: response, options: .prettyPrinted)"),
+         """            let response = ["tok": session.id, "client_name": session.clientName, "token": key.hexString]
+"""),
+        ("                AuthManager.shared.recordPeer(sessionID: s.id, peer: Self.peer(of: connection))\n", ""),
+        ("let opened: (tokId: String, plaintext: String, seal: (String) -> String)",
+         "let opened: (tokId: String, plaintext: String, seal: (String) -> String, storageFailed: Bool)"),
+        (('            sendAuthError(connection, status: 401, code: "auth_failed", message: "Authentication failed', "        let seal = opened.seal"),
+         """            sendAuthError(connection, status: 401, code: "auth_failed", message: "Pair again in Moot.")
+            return
+        }
+
+"""),
+        # Use only the verified envelope identity, including for the reply
+        # after revocation. A caller cannot choose a grant or set its expiry.
+        (('        guard rpcRequest.jsonrpc == "2.0" else {', "        handler(method, params) {"),
+         """        let method = rpcRequest.method
+        guard rpcRequest.jsonrpc == "2.0", ["moot_ready", "moot_action", "moot_disconnect"].contains(method) else {
+            sendSealed(connection, seal: seal, json: Self.errorJSON(rpcRequest.id, .invalidRequest))
+            return
+        }
+        if opened.storageFailed {
+            let result: [String: JSONValue] = ["status": .string("storage_failed")]
+            sendSealed(connection, seal: seal, json: Self.resultJSON(rpcRequest.id, result))
+            return
+        }
+        guard let grant = AuthManager.shared.activeSessions.first(where: { $0.id == opened.tokId }),
+              Date() >= grant.grantedAt, !grant.isExpired else {
+            sendSealed(connection, seal: seal, json: Self.errorJSON(rpcRequest.id, .unauthorized))
+            return
+        }
+        let expiresAt = String(grant.expiresAt.timeIntervalSince1970)
+        if method == "moot_ready" {
+            let result: [String: JSONValue] = ["status": .string("moot-3"), "instance": .string(TrialTrust.instance)]
+            sendSealed(connection, seal: seal, json: Self.resultJSON(rpcRequest.id, result))
+            return
+        }
+        guard rpcRequest.params?["instance"]?.stringValue == TrialTrust.instance else {
+            sendSealed(connection, seal: seal, json: Self.errorJSON(rpcRequest.id, .unauthorized))
+            return
+        }
+        if method == "moot_disconnect" {
+            let removed = AuthManager.shared.revokeSession(id: opened.tokId)
+            let result: [String: JSONValue] = ["status": .string(removed ? "disconnected" : "storage_failed")]
+            sendSealed(connection, seal: seal, json: Self.resultJSON(rpcRequest.id, result))
+            return
+        }
+        guard method == "moot_action", let handler = onRPCRequest else {
+            sendSealed(connection, seal: seal, json: Self.errorJSON(rpcRequest.id, .methodNotFound))
+            return
+        }
+        var params = rpcRequest.params ?? [:]
+        params["__mootSessionID"] = .string(opened.tokId)
+        params["__mootExpiresAt"] = .string(expiresAt)
+"""),
     ])
 
 
@@ -160,7 +355,7 @@ def main():
         ], cwd=out, check=True)
     runner = products / "Debug-iphoneos/iCTRLUITests-Runner.app"
     if not (runner / "PlugIns/iCTRLUITests.xctest/iCTRLUITests").is_file():
-        raise SystemExit("Missing Calculator test bundle")
+        raise SystemExit("Missing App Control test bundle")
     print(runner)
 
 

@@ -10,19 +10,23 @@ enum PhoneCommand: Equatable {
   case draft(Draft, String)
   enum Service: String, CaseIterable {
     case apps = "App Store", music = "Apple Music", maps = "Maps", web = "Web"
+    case youtube = "YouTube", reddit = "Reddit"
     var endpoint: String {
       switch self {
       case .apps: "https://apps.apple.com/search"
       case .music: "https://music.apple.com/search"
       case .maps: "https://maps.apple.com/search"
       case .web: "https://duckduckgo.com/"
+      case .youtube: "https://www.youtube.com/results"
+      case .reddit: "https://www.reddit.com/search/"
       }
     }
     var key: String {
       switch self {
       case .apps, .music: "term"
       case .maps: "query"
-      case .web: "q"
+      case .web, .reddit: "q"
+      case .youtube: "search_query"
       }
     }
   }
@@ -56,6 +60,18 @@ enum PhoneCommand: Equatable {
     if let place = after(["find in maps ", "find on maps ", "search apple maps for "]) {
       return .lookup(.maps, place)
     }
+    for (name, service) in [("youtube", Service.youtube), ("you tube", .youtube), ("reddit", .reddit)] {
+      if let term = after(["search \(name) for ", "search on \(name) for "]) {
+        return socialSearch(service, term)
+      }
+      let suffix = " on " + name
+      if let phrase = after(["find ", "search for "])?
+        .replacingOccurrences(of: #"[ .!?]+$"#, with: "", options: .regularExpression),
+        phrase.lowercased().hasSuffix(suffix)
+      {
+        return socialSearch(service, String(phrase.dropLast(suffix.count)))
+      }
+    }
     if let term = after(["search the web for ", "search safari for ", "look up "]) {
       return .lookup(.web, term)
     }
@@ -88,6 +104,20 @@ enum PhoneCommand: Equatable {
     }
     return nil
   }
+  private static func socialSearch(_ service: Service, _ query: String) -> Self? {
+    let term = query.trimmingCharacters(in: .whitespaces)
+    guard safe(term), term.range(
+      of: #"(?i)(?:\b(?:and|then)|[,;])\s+(?:post|comment|reply|send|share|subscribe|like|follow|log in|sign in)\b"#,
+      options: .regularExpression) == nil
+    else { return nil }
+    return .lookup(service, term)
+  }
+  var requiresInstalledApp: Bool {
+    switch self {
+    case .lookup(.youtube, _), .lookup(.reddit, _): true
+    default: false
+    }
+  }
   static func safe(_ text: String) -> Bool {
     !text.isEmpty && text.count <= 500
       && !text.unicodeScalars.contains {
@@ -110,6 +140,7 @@ enum PhoneCommand: Equatable {
     case .shortcuts: return URL(string: "shortcuts://")
     case .lookup(let provider, let term):
       guard Self.safe(term) else { return nil }
+      if requiresInstalledApp && Self.socialSearch(provider, term) != self { return nil }
       parts = URLComponents(string: provider.endpoint)
       parts?.queryItems = [URLQueryItem(name: provider.key, value: term)]
     case .map(let mode, let place):
@@ -142,7 +173,8 @@ enum PhoneCommand: Equatable {
       kind == .event
         ? "Event title\n\(value)\n\nChoose the time and save in Calendar."
         : "\(value)\n\nChoose recipients and send it yourself in the editor."
-    case .lookup(_, let term): term
+    case .lookup(let provider, let term):
+      requiresInstalledApp ? "Send this search to the \(provider.rawValue) app.\n\n\(term)" : term
     case .map(let mode, let place):
       "\(mode.capitalized) directions to \(place). Maps may use your location."
     case .website(let host): "https://\(host)/"
