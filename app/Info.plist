@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Moot</string>
+<key>CFBundleDisplayName</key><string>Moot</string>
+<key>CFBundleExecutable</key><string>Moot</string>
+<key>CFBundleIdentifier</key><string>local.moot.voice</string>
+<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleIconFile</key><string>Moot.icns</string>
+<key>CFBundleShortVersionString</key><string>1.4.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>NSMicrophoneUsageDescription</key><string>Moot transcribes your voice locally while Listen is on. Conversation text goes to the provider you choose.</string>
+<key>LSUIElement</key><true/>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>

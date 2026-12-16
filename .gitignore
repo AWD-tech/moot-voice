@@ -1,0 +1,12 @@
+.DS_Store
+.build/
+.local/
+.venv/
+__pycache__/
+*.py[cod]
+*.wav
+*.log
+*.app/
+*.bin
+*.npz
+.env*

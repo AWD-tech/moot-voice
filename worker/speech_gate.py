@@ -1,0 +1,113 @@
+"""Live mic echo rejection and speech onset detection, entirely in memory."""
+import re
+import time
+import wave
+
+import numpy as np
+
+
+def resample(x, rate):
+    if rate == 16000:
+        return x
+    return np.interp(np.arange(0, len(x), rate / 16000), np.arange(len(x)), x).astype('float32')
+
+
+class SpeechGate:
+    """Reject copies of our WAV even on devices without Voice Processing I/O."""
+
+    def __init__(self):
+        self.reference = None
+        self.text = ''
+        self.started = self.until = 0.0
+        self.reset()
+
+    def reset(self):
+        self.elapsed = self.gap = 0
+
+    def prepare(self, path, text, duplex=False):
+        with wave.open(str(path)) as f:
+            if f.getnchannels() != 1 or f.getsampwidth() != 2:
+                raise ValueError('Expected mono 16-bit PCM audio')
+            rate = f.getframerate()
+            samples = np.frombuffer(f.readframes(f.getnframes()), dtype='<i2')
+        if duplex:
+            # Leave 6 dB of headroom for a quiet interruption. Only change the
+            # temporary reply clip, never the Mac volume or the microphone gain.
+            samples = samples // 2
+            with wave.open(str(path), 'wb') as clip:
+                clip.setparams((1, 2, rate, 0, 'NONE', 'not compressed'))
+                clip.writeframes(samples.tobytes())
+        self.reference = resample(samples.astype('float32') / 32768, rate)
+        self.text = text
+        self.started = time.monotonic()
+        self.until = self.started + len(self.reference) / 16000 + 1
+        return len(self.reference) / 16000
+
+    def finish(self):
+        self.until = min(self.until, time.monotonic() + .5)
+
+    def filter(self, x):
+        """Normalized cross-correlation over possible speaker-to-mic delays."""
+        if self.reference is None:
+            return x
+        now = time.monotonic()
+        if now >= self.until:
+            self.reference = None
+            self.text = ''
+            return x
+        n = len(x)
+        power = float(x @ x)
+        if n < 80 or power < n * .0028**2:
+            return x
+        end = int((now - self.started) * 16000)
+        ref = self.reference[max(0, end - 12800 - n):end + 6400]
+        if len(ref) < n:
+            return x
+        # FFT is bounded by the search window, independent of response length.
+        size = 1 << (len(ref) + n - 2).bit_length()
+        corr = np.fft.irfft(np.fft.rfft(ref, size) * np.fft.rfft(x[::-1], size), size)[n-1:len(ref)]
+        cumulative = np.cumsum(np.r_[0., ref * ref], dtype=np.float64)
+        energy = cumulative[n:] - cumulative[:-n]
+        score = corr * corr / (power * np.maximum(energy, n * .002**2))
+        lag = int(score.argmax())
+        if score[lag] > .50**2:
+            # Speech can overlap the speaker echo in the same 15–43 ms frame.
+            # Remove just the aligned speaker component, preserving the caller.
+            # A small regularized filter also catches the delayed copies from
+            # nearby surfaces. Bound the fit to avoid removing unrelated speech.
+            start = max(0, lag - 5)
+            stop = min(len(ref), lag + n + 5)
+            taps = np.lib.stride_tricks.sliding_window_view(ref[start:stop], n).copy()
+            gram = taps @ taps.T
+            gram.flat[::len(taps)+1] += max(energy[lag], n * .002**2) * .01
+            weights = np.linalg.solve(gram, taps @ x)
+            residual = x - weights @ taps
+            # Prefer a single gain when extra taps explain little of the sound.
+            # This protects brief consonants from being fitted as room echo.
+            gain = float(corr[lag] / max(energy[lag], n * .002**2))
+            direct = x - gain * ref[lag:lag+n]
+            if residual @ residual >= .95 * (direct @ direct):
+                residual = direct
+            if float(residual @ residual) < n * .0028**2:
+                return np.zeros_like(x)
+            return residual.astype('float32', copy=False)
+        return x
+
+    def onset(self, x):
+        # Allow a brief word with a quieter tail. Require sustained evidence
+        # across buffers instead of promoting a single click or plosive.
+        threshold=(.006 if not self.elapsed else .0035) if self.text else .012
+        if np.mean(x * x) > threshold**2:
+            self.elapsed += len(x)
+            self.gap = 0
+        else:
+            self.gap += len(x)
+            if self.gap > 1200:
+                self.reset()
+        return self.elapsed >= (1200 if self.text else 1850)
+
+    @staticmethod
+    def resembles_output(transcript, spoken):
+        clean = lambda s: ' '.join(re.findall('[a-z0-9]+', s.lower()))
+        line = clean(transcript)
+        return bool(line and f' {line} ' in f' {clean(spoken)} ')

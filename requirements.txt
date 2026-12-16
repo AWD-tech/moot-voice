@@ -1,0 +1,10 @@
+httpx==0.29.0
+mcp==1.30.0
+numpy==2.5.5
+pyobjc-framework-ApplicationServices==13.1
+pyobjc-framework-Cocoa==13.1
+pyobjc-framework-Quartz==13.1
+pyobjc-framework-Vision==13.1
+pywhispercpp==1.5.1
+onnxruntime==1.32.0
+pyobjc-framework-ScreenCaptureKit==13.1
