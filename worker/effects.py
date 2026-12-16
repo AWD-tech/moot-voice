@@ -124,14 +124,15 @@ def type_text(q, app, win, text, stop, guard, *, expected=None, verified=None, b
         return error
     if field_stamp(q, app, win) != stamp:
         return 'The text field or selection changed.'
+    if before_dispatch:
+        before_dispatch()
     error = _interrupted(stop, guard)
     if error:
         return error
     if q.attr(app, 'FocusedUIElement') != field or selection(q, field) != stamp[1] or stop():
         return 'Stopped. Check the focused field.'
-    if whole and (field_stamp(q, app, win) != stamp or stop()):
+    if (whole or before_dispatch) and (field_stamp(q, app, win) != stamp or stop()):
         return 'The reviewed field or selection changed.'
-    if before_dispatch:before_dispatch()
     if q.ax.AXUIElementSetAttributeValue(field, key, payload):
         return 'Could not verify insertion. Check the field before trying again.'
 
@@ -229,7 +230,13 @@ def scroll(q, win, direction, stop, guard, *, before_dispatch=None):
         return error
     if q.attr(bar, 'Value') != start or guard() is False or stop():
         return 'Stopped. The scroll position may have changed.'
-    if before_dispatch:before_dispatch()
+    if before_dispatch:
+        before_dispatch()
+        error = _interrupted(stop, same_area)
+        if error:
+            return error
+        if q.attr(bar, 'Value') != start or stop():
+            return 'Stopped. The scroll position may have changed.'
     if q.ax.AXUIElementSetAttributeValue(bar, 'AXValue', destination):
         return 'The app did not confirm scrolling. Check before trying again.'
 

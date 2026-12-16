@@ -238,9 +238,18 @@ class _Mac:
         # first possible mutation once, after read-only validation.
         _cancelled(self.stop)
         if self.before_dispatch:
+            # Reporting a checkpoint can block. Focus or the document can
+            # change in that time without any physical keyboard input.
+            context = self.expected_context
+            if self.pin and context is None:
+                context = self.q.context(self.pin[2])
             self.before_dispatch()
             self.before_dispatch = None
             _cancelled(self.stop)
+            if self.pin:
+                self._ensure()
+                if self.q.context(self.pin[2]) != context:
+                    raise _Halt('The window or document changed.')
 
     def stop(self):
         if self.cancelled():
@@ -459,14 +468,20 @@ class _Mac:
         if role not in CLICK_ROLES:
             raise _Halt('Cannot verify that kind of control.')
         labels = _check_control(q, element, target)
-        from effects import click
-        def dispatch():
+        from effects import click, switch_state
+        binary = role in ('AXCheckBox','AXSwitch')
+        initial = switch_state(q, element) if binary else None
+        def validate():
             if (q.attr(element,'Window') != win or q.point(element) != xy or
                     not q.on_display(win,xy) or not q.hit(element,xy) or
-                    q.attr(element,'Role') != role or _check_control(q, element, target) != labels):
+                    q.attr(element,'Role') != role or _check_control(q, element, target) != labels or
+                    (binary and switch_state(q, element) != initial)):
                 raise _Halt('The control changed.')
             self._ensure()
+        def dispatch():
+            validate()
             self.dispatching()
+            validate()
             if role in ('AXTextArea','AXTextField','AXComboBox'):
                 return q.ax.AXUIElementSetAttributeValue(element,'AXFocused',True)
             return q.ax.AXUIElementPerformAction(element,'AXPress')

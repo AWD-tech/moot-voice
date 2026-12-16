@@ -116,6 +116,18 @@ class HandsFreeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.actions,[({'op':'locate','label':'Search','kind':'point'},'control')])
         self.provider.assert_not_awaited()
 
+    async def test_show_me_a_named_app_on_screen_does_not_read_other_windows(self):
+        with patch.object(self.a.screen, 'request', new_callable=AsyncMock,
+                          return_value={'answer':'Visible text.'}) as observe:
+            await self.hear('Show me Google Chrome on my screen.')
+            await self.hear('Show me the Chrome browser on my display.')
+            observe.assert_not_awaited()
+            self.assertEqual(self.actions,[('show Google Chrome',False),('show Chrome browser',False)])
+            await self.hear('Show me the text on my screen.')
+            observe.assert_awaited_once_with('read')
+            self.assertEqual(len(self.actions),2)
+        self.provider.assert_not_awaited()
+
     async def test_unsafe_or_ambiguous_leadins_never_offer_a_click(self):
         for words in ('Okay, click Pay.', 'OK, confirm.', 'Okay, close System Settings.',
                       'Okay, press Send.', 'Okay, open the Help link.',

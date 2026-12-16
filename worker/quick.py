@@ -362,6 +362,12 @@ def choose_window(app, verb):
         visible = [w for w in windows if attr(w,'Minimized') == False]
         if focused is not None and focused in visible:
             return focused
+        # The focused window may still point to a minimized Chromium window.
+        # Use a live main window only if macOS identifies it among these windows.
+        if len(visible) > 1:
+            main = attr(app,'MainWindow')
+            if main in visible:
+                return main
         if len(visible) == 1:
             return visible[0]
         if visible:
@@ -514,12 +520,16 @@ class WindowReference:
         ax.AXUIElementSetMessagingTimeout(app,.25)
         window=choose_window(app,verb) if target else attr(app,'FocusedWindow')
         if not target and front()!=pid:return 'Focus changed. Ask again.'
+        if verb=='focus' and not visible_focus(owner,app,pid,window):
+            # A follow-up to "show" may only refer to a verified foreground
+            # window. The user can switch documents before this second read.
+            return {'name':name,'ref':None}
         if not window:
             if verb and verb!='running':return 'I couldn’t identify one '+name+' window.'
             return {'name':name,'ref':None}
         token=uuid.uuid4().hex
         self.origin=context(window)[1:]
-        self.implicit=not target
+        self.implicit=not target or verb=='focus'
         self.saved=(token,time.monotonic(),owner,window)
         result={'name':name,'ref':token}
         if verb=='close' and target=='System Settings':
@@ -875,7 +885,8 @@ def perform(action,stop,check=False,visual=False):
         review=previous_target=previous_field=None
     with objc.autorelease_pool():
         if not ready(check is True):
-            return 'Allow Moot in System Settings → Privacy & Security → Accessibility, then try again.'
+            from window_commands import ACCESS_REQUIRED
+            return ACCESS_REQUIRED
         window_cmd=(re.fullmatch(r'(minimi[sz]e|hide|show|open|switch to|focus)\s+(.+)',action,re.I)
                     if isinstance(action,str) else None)
         pid=front()

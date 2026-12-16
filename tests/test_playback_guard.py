@@ -144,3 +144,55 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(any('Which window' in e.get('answer','') for e in self.events))
                 self.assertIsNone(a.pending)
             provider.assert_not_awaited()
+
+    async def test_native_failure_after_start_does_not_replay_opening_words(self):
+        a = self.a
+        a.duplex = True
+        for began in (True, False):
+            for voice in ('system', 'juno'):
+                with patch.object(engine, 'run', new_callable=AsyncMock) as run, \
+                     patch.object(a.gate, 'prepare', return_value=.5):
+                    playing = asyncio.create_task(engine.speak('Retry the request.', voice, a))
+                    await asyncio.sleep(0)
+                    self.assertTrue(a.voice_id)
+                    if began:
+                        await a.handle(dict(op='playback', id=a.voice_id, status='began'))
+                    await a.handle(dict(op='playback', id=a.voice_id, status='failed'))
+                    await playing
+                    self.assertEqual(run.await_args_list[0].args[1], b'Ree try the request.')
+                    self.assertEqual(run.await_count, 1 if began else 2)
+                    if not began:
+                        self.assertEqual(run.await_args.args[0][0], '/usr/bin/afplay')
+
+    async def test_quiet_stop_kept_over_speaker_and_steady_noise_skipped(self):
+        a = self.a
+        a.ear.decode = lambda samples, preview: 'Stop.'
+        a.protect_playback('The result is currently visible.')
+        await self.feed(np.full(6400, .0007))
+        a.start.assert_not_awaited()
+        # Quiet speech mixed with much louder output must survive cancellation.
+        reference = np.random.default_rng(7).normal(0, .05, 3200).astype('<f4')
+        a.gate.reference = reference
+        a.gate.text = 'The result is currently visible.'
+        a.gate.playback_started()
+        voice = np.r_[np.zeros(1600), np.sin(np.arange(1600) * .12) * .0012]
+        await self.feed(reference * .25 + voice)
+        a.start.assert_awaited_once_with('Stop.')
+
+    def test_quiet_room_echo_is_removed_even_after_the_guard_tail(self):
+        gate = self.a.gate
+        reference = np.random.default_rng(20).normal(0, .08, 3200).astype('<f4')
+        gate.reference = reference
+        gate.playback_started()
+        gate.finish()
+        for volume in (.003, .006, .02):
+            filtered = gate.filter(reference * volume)
+            self.assertTrue(gate.echo_present)
+            self.assertFalse(filtered.any())
+
+    def test_spoken_stop_aliases_cannot_cancel_their_own_prompt(self):
+        gate = PlaybackGuard()
+        for reply, heard in [('You may say stop.', 'Stop Moot.'),
+                             ('Say never mind.', 'Nevermind!'), ('Nevermind.', 'Never mind.')]:
+            generation = gate.begin(reply)
+            self.assertFalse(gate.stop_requested(heard, generation))

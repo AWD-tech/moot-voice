@@ -292,11 +292,16 @@ def perform(pid, window, action, stop, *, before_dispatch=None):
     observed = _probe(q, app, window, item, action)
     if observed is None:
         return 'Cannot verify ' + action + ' here. No menu action taken.'
-    if (_label(q.attr(item, 'Title')) not in MENU[action][1] or
-            q.attr(item, 'Enabled') != True or q.attr(item, 'Hidden') or q.attr(item, 'Children') or
-            q.attr(app, 'FocusedUIElement') != field or not permitted() or not same() or stop()):
+    def unchanged():
+        return (_label(q.attr(item, 'Title')) in MENU[action][1] and
+                q.attr(item, 'Enabled') == True and not q.attr(item, 'Hidden') and not q.attr(item, 'Children') and
+                q.attr(app, 'FocusedUIElement') == field and permitted() and same() and not stop())
+    if not unchanged():
         return 'The menu or window changed.'
-    if before_dispatch:before_dispatch()
+    if before_dispatch:
+        before_dispatch()
+        if _lookup(q, q.attr(app, 'MenuBar'), action, stop) != [item] or not unchanged():
+            return 'The menu or window changed.'
     if q.ax.AXUIElementPerformAction(item, 'AXPress'):
         return 'The app did not confirm the menu action. Check before trying again.'
     guard = (lambda: q.front() == pid) if action == 'new window' else same

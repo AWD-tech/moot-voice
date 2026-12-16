@@ -1,6 +1,8 @@
 """Parse direct speech only. Never use a provider's suggestion as a voice command."""
 import re
 
+# This specific refusal happens before any launch, activation or input.
+ACCESS_REQUIRED = 'Allow Moot in System Settings → Privacy & Security → Accessibility, then try again.'
 
 _PREFIX = re.compile(
     r"^(?:(?:(?:hey )?moot|please|can you|could you|would you|will you|"
@@ -11,17 +13,17 @@ _APP_NAME = re.compile(r"[\w][\w .&+’'#()\-]{0,79}")
 _CLAUSE = re.compile(
     r"\b(?:and|then|also|but|except|instead|not|never|don['’]t|unless|if|when|after|before|or)\b|[.!?]\s", re.I)
 _WINDOW = re.compile(
-    r'(minimi[sz]e|hide|restore|unminimi[sz]e|bring back|bring|open|launch|switch to|show|focus)'
+    r'(minimi[sz]e|hide|restore|unminimi[sz]e|bring back|bring up|pull up|bring|open up|open|launch|switch to|show|focus)'
     r'(?: +(.+))?', re.I)
 _CHATGPT = r'chat[ .-]*g[ .-]*p[ .-]*t'
 
 
-def _named_app(name):
+def named_app(name):
     """Only expand new conversational forms for one explicit, ordinary app name."""
     from steps import _sensitive
     return (name and _APP_NAME.fullmatch(name) and not _sensitive(name) and not _CLAUSE.search(name)
             and not re.search(
-                r'^(?:app|application|current|active|the|my|a)$|'
+                r'^(?:app|application|current|active|the|my|a|(?:all |visible |selected )?(?:text|contents?|words|icons|changes|time))$|'
                 r'\b(?:it|this|that|me|windows?|apps|'
                 r'where|what|when|how|why|which|screen|display|desktop|cursor|'
                 r'button|field|tab|switch|checkbox|control|link|menu|sequence|'
@@ -44,15 +46,15 @@ def request_text(text):
         rest = value[match.end():]
         candidate = _PREFIX.sub('',rest)
         command = window_command(candidate)
-        if command and _named_app(command[1]) and not _CLAUSE.search(rest):
+        if command and named_app(command[1]) and not _CLAUSE.search(rest):
             value = candidate
     # Whisper sometimes joins the verb to the app name.
     return re.sub(r'^open(?=' + _CHATGPT + r'\b)', 'open ', value, flags=re.I)
 
 
 def app_name(target):
-    target = re.sub(r" on (?:my |the )?(?:screen|desktop|display)$", '', target, flags=re.I)
-    target = re.sub(r" (?:that(?: is|[’']s)|which is) (?:currently )?open$", '', target, flags=re.I)
+    target = re.sub(r" on (?:(?:my |the )?(?:screen|desktop|display)|(?:this|my|the) (?:mac|macbook|computer))$", '', target, flags=re.I)
+    target = re.sub(r" (?:that(?: is|[’']s)|which is|(?:that |which )?i have) (?:currently )?open$", '', target, flags=re.I)
     target = re.sub(r'^(?:the |my )?(?:currently )?(?:open |running |current |active )?', '', target, flags=re.I)
     target = re.sub(r' (?:app|application|window)$', '', target, flags=re.I).strip()
     if re.fullmatch(r'(?:open)?' + _CHATGPT, target, re.I):
@@ -78,10 +80,15 @@ def window_command(text):
     if not match:
         return
     verb, target = match[1].lower().replace('minimise', 'minimize'), match[2] or ''
-    if verb == 'launch' or (verb == 'show' and re.match(r'me(?: |$)', target, re.I)):
+    if verb == 'bring' and re.search(r' to (?:the )?front$', target, re.I):
+        verb = 'bring up'
+        target = re.sub(r' to (?:the )?front$', '', target, flags=re.I)
+    if verb == 'show' and re.search(r' to me$', target, re.I):
+        verb, target = 'bring up', target[:-6]
+    if verb in ('launch','open up','bring up','pull up') or (verb == 'show' and re.match(r'me(?: |$)', target, re.I)):
         name = app_name(target[3:] if verb == 'show' else target)
-        if _named_app(name):
-            return ('open' if verb == 'launch' else 'show'), name
+        if named_app(name):
+            return ('open' if verb in ('launch','open up') else 'show'), name
         return
     if verb == 'bring':
         if not target.lower().endswith(' back'):
@@ -109,7 +116,7 @@ _SETTINGS_CLOSE = re.compile(
     r"(?:i (?:ask|am asking|would like) you to|i['’]m asking you to)[, ]+)?"
     r"(?:please )?close[,. ]+(?:the |my )?(?:open )?system[., ]+settings"
     r"(?: (?:app|application|window))?"
-    r"(?: (?:(?:that|which) (?:is|was)|that['’]s) (?:currently )?open)?"
+    r"(?: (?:(?:that|which) (?:is|was)|that['’]s|(?:that |which )?i have) (?:currently )?open)?"
     r"(?: (?:on|to|in) (?:my |this |the )?(?:mac|macbook|screen|desktop|display|computer))?",
     re.I)
 
@@ -163,7 +170,7 @@ def app_request_feedback(text):
     """Handle non-commands locally so a provider can't turn a report into a click."""
     if _LITERAL.match(text) or re.match(r'^(?:draft|say|note|use|run|write|save|create)\b', text, re.I):
         return
-    if not re.search(r'\b(?:open|show|launch|focus|switch to|hide|restore|bring|(?:un)?minimi[sz]e|'
+    if not re.search(r'\b(?:open|show|launch|focus|switch to|hide|restore|bring|pull up|(?:un)?minimi[sz]e|'
                      r'close|click|press|tap|confirm|approve|send|pay)\b', text, re.I):
         return
     # A direct, single app request has already lost its acknowledgment.
@@ -178,7 +185,7 @@ def app_request_feedback(text):
     complaint = re.search(
         r'\bi (?:said|asked you to|told you to)[, :]+["“]?(open|show|launch|switch to) '
         r"""([\w][\w .&+'’#()\-]{0,62}?)[,.”" ]+(?:and|but) you (?:said|told|asked)\b""", text, re.I)
-    if (complaint and _named_app(complaint[2])
+    if (complaint and named_app(complaint[2])
             and re.search(r'\bwindows?\b', text[complaint.end():], re.I)):
         return f'Sorry, I misunderstood. You asked me to {complaint[1].lower()} {complaint[2]}. No window choice needed.'
     return 'I haven’t taken any action.'

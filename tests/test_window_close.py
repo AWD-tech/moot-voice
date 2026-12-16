@@ -74,6 +74,7 @@ class RequestedWindowChange(unittest.IsolatedAsyncioTestCase):
 
     async def test_named_settings_close_stays_local_and_uses_bound_window(self):
         for raw in ('close system settings', 'Close, System Settings.',
+                    'Close the System Settings window that I have open on my Mac.',
                     'I request the action directly, I ask you to close system settings that is open to my Mac.',
                     'Could you please close the System Settings window on my Mac?',
                     'Close System Settings that’s currently open on my screen.'):
@@ -90,6 +91,10 @@ class RequestedWindowChange(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(driver.await_args.args[0],dict(ref='one',verb='close',settingsOnly=True))
                 self.assertIsNone(a.pending)
                 self.assertEqual(a.receipt[2],'Window closed.')
+                await a.start('Did it close?')
+                await a.current
+                self.assertEqual(driver.await_count,2)
+                provider.assert_not_awaited()
 
     async def test_review_preferences_and_ambiguous_commands(self):
         for raw in ('I did not ask you to close System Settings', 'If you close System Settings, what happens?',

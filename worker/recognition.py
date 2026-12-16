@@ -10,8 +10,9 @@ def transcript(raw):
     text = re.sub(r'\[[^\]]*\]|\([^)]*\)|[♪♫♬🎵🎶]', ' ', raw)
     text = ' '.join(text.split())
     key = re.sub(r'[^a-z0-9]+', ' ', text.lower()).strip()
-    # A repeated letter is a common decoding artifact on rhythmic taps.
-    if re.fullmatch(r'([a-z])(?: \1){7,}', key):
+    # A decoder can loop on a short syllable in rhythmic noise. Discard
+    # only standalone loops, never edit actual words out of a command.
+    if re.fullmatch(r'([a-z]{1,3})(?: \1){5,}', key):
         return ''
     if not key or re.fullmatch(
         r'(?:(?:soft|upbeat|dramatic|background|piano|instrumental|gentle|loud|electronic) )*'

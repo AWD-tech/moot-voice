@@ -46,6 +46,13 @@ class SpeechGate:
         self.until = self.started + len(self.reference) / 16000 + 1
         return len(self.reference) / 16000
 
+    def playback_started(self):
+        # Player setup can take longer than a short reply. Anchor the reference
+        # and its expiry to the same actual playback acknowledgement.
+        if self.reference is not None:
+            self.started = time.monotonic()
+            self.until = self.started + len(self.reference) / 16000 + 1
+
     def finish(self):
         # Keep matching delayed speaker audio. A new utterance after actual
         # playback ended is no longer an interruption of the spoken prompt.
@@ -91,7 +98,9 @@ class SpeechGate:
             return x
         n = len(x)
         power = float(x @ x)
-        if n < 80 or power < n * .0028**2:
+        # Speaker tails quieter than the old cutoff still pass the detector's
+        # bounded gain. Correlate them before any detection or local Stop probe.
+        if n < 80 or power < n * .00009**2:
             return x
         end = int((now - self.started) * 16000)
         ref = self.reference[max(0, end - 12800 - n):end + 6400]
@@ -123,7 +132,8 @@ class SpeechGate:
             direct = x - gain * ref[lag:lag+n]
             if residual @ residual >= .95 * (direct @ direct):
                 residual = direct
-            if float(residual @ residual) < n * .0028**2:
+            floor = .00014 if self.text else .0028
+            if float(residual @ residual) < max(n * floor**2, power * .00025):
                 return np.zeros_like(x)
             return residual.astype('float32', copy=False)
         return x
@@ -191,7 +201,11 @@ class PlaybackGuard:
         if busy or self.since_probe < 2240 or len(self.samples) < 3200:
             return
         self.since_probe = 0
-        if np.mean(self.samples[-3200:] ** 2) < .0035 ** 2:
+        # Quiet speech has distinct attacks. Do not run the decoder on
+        # steady fan noise just because it reaches the lower energy floor.
+        levels = np.mean(self.samples[-3200:].reshape(10, 320) ** 2, axis=1)
+        power = float(levels.mean())
+        if power < .0002**2 or (power < .0035**2 and levels.max() < 1.8*power):
             return
         return self.samples.copy()
 
@@ -199,5 +213,9 @@ class PlaybackGuard:
         if not self.playing or self.generation != generation:
             return False
         cmd = raw.strip(' .?!').casefold()
-        return (cmd in ('stop', 'stop moot', 'moot stop', 'cancel', 'never mind', 'nevermind')
-                and not SpeechGate.resembles_output(cmd, self.speech))
+        if cmd in ('stop', 'stop moot', 'moot stop'):
+            return not SpeechGate.resembles_output('stop', self.speech)
+        if cmd in ('never mind', 'nevermind'):
+            return not any(SpeechGate.resembles_output(form, self.speech)
+                           for form in ('never mind', 'nevermind'))
+        return cmd == 'cancel' and not SpeechGate.resembles_output(cmd, self.speech)

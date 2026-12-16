@@ -62,6 +62,24 @@ async def retry_sequence(engine, listener, pcm):
     print('Quiet voice recall, retry and duplicate protection passed with a simulated window.')
 
 
+def quiet_stops(engine, listener, pcm):
+    """Run the isolated Stop decoder on soft packets, never play the output."""
+    for voice in VOICES:
+        clean = pcm(synthesize((voice, 'Stop.')))
+        noise = np.random.default_rng(0).normal(0, .00008, len(clean))
+        for level in (.00025, .00055, .0011, .0045):
+            guard = engine.PlaybackGuard()
+            generation = guard.begin('A sample response.')
+            samples = (clean*(level/(np.std(clean)+1e-8)) + noise).astype('<f4')
+            for i in range(0, len(samples), 640):
+                probe = guard.probe(samples[i:i+640], busy=False)
+                if probe is not None and guard.stop_requested(listener.decode(probe, True), generation):
+                    break
+            else:
+                raise AssertionError(f'{voice} at {level} did not stop playback')
+    print('8 quiet Stop probes passed.')
+
+
 async def trial():
     sys.path.insert(0, str(ROOT/'worker'))
     import engine
@@ -71,6 +89,7 @@ async def trial():
     listener = engine.Listener()
     listener.warm()
     await retry_sequence(engine, listener, pcm)
+    quiet_stops(engine, listener, pcm)
     for items, label in [(COMMANDS, 'command'), (DICTATION, 'dictation')]:
         for level in (.00055, .0011, .0045):
             exact = missed = edits = total = 0

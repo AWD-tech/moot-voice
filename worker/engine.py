@@ -4,7 +4,7 @@ from pathlib import Path
 from collections import defaultdict,deque
 import httpx, steps, grounding, handoff, voice_profiles, triggers, navigation
 from sight import Sight, screen_intent, launch_helper
-from window_commands import (request_text, window_command, app_question, requested_window_change,
+from window_commands import (ACCESS_REQUIRED, request_text, window_command, app_question, requested_window_change,
                              names_settings_close, incomplete_close, app_request_feedback)
 import menu_actions, sequence_voice, voice_tools
 import plan_session, control_dialog, task_board, secrets, key_actions, diagram
@@ -60,6 +60,8 @@ def parse(s):
 def local_question(text):
     s=' '.join(re.findall(r'[a-z0-9]+',text.lower().replace('’',"'").replace("'","")))
     if re.match(r'^(?:click|type|drag|scroll|hide|minimi[sz]e|open|focus|switch)\b',s):return
+    # "Show me Chrome on my screen" asks for an app, not a screen read.
+    if s.startswith('show me ') and window_command(text):return
     if (re.search(r'\b(?:permission|permissions|approvals?|accessibility|access)\b',s) and re.search(r'\b(?:screen|moot|need|have|you|check|approve)\b',s)) or re.search(r'\b(?:can|cant|could|why cant|why cannot|are) you (?:able to )?(?:see|view|read|access|control) (?:the |my )?(?:screen|desktop|display|mac)\b',s):
         return 'permissions'
     if re.search(r'\b(?:read|transcribe|extract|show me|what does)\b.*\b(?:my screen|the screen|screen text|display)\b',s):
@@ -116,6 +118,7 @@ def brief_question(text):
 
 from speech_gate import PlaybackGuard, SpeechGate, resample
 from recognition import VoiceDetector, transcript, end_silence
+from woof_speech import spoken_text
 
 class Listener:
     def __init__(self):
@@ -139,8 +142,11 @@ class Listener:
         if self.detector is not None:
             # Use bounded gain only for speech detection. A short peak hold
             # keeps the sound floor from pumping up between syllables.
-            self.level=max(rms,self.level * (.5 ** (len(x)/4800)))
-            gain=min(12.,max(1.,.014/max(self.level,1.e-5)))
+            # A cough or key tap before quiet speech must not hold gain down
+            # through the next word. No need to track peaks above unity gain.
+            release=2400 if self.voiced else 960
+            self.level=min(.014,max(rms,self.level * (.5 ** (len(x)/release))))
+            gain=min(20.,.014/max(self.level,1.e-5))
             self.probability=self.detector.update(x*gain)
             loud=(self.probability>(.23 if self.voiced else .45)
                   and rms*gain>(.0015 if self.voiced else .002))
@@ -194,11 +200,18 @@ class Listener:
             self.model=load('base.bin',4) if (V/'base.bin').exists() else self.fast_model
 
     def decode(self,x,preview=False):
-        peak=float(np.max(np.abs(x))) if x.size else 0
+        magnitudes=np.abs(x)
+        peak=float(np.max(magnitudes)) if x.size else 0
         if peak < .0001 or not np.isfinite(peak):return ''
         if self.model is None:self.warm()
+        # A key click in the pre-roll can dwarf every word in a quiet turn.
+        # Only ignore a peak when it is isolated and far above speech level.
+        if len(x)>=3200:
+            k=len(x)//200
+            body=float(np.partition(magnitudes,-k)[-k])
+            if .0001<=body<peak/4:peak=body
         if 0 < peak < .55:
-            x=x*min(96.,.55/peak)
+            x=np.clip(x*min(96.,.55/peak),-1.,1.)
         audio=np.pad(x,(1600,3200))
         # Preserve the full spoken interval while avoiding 30 s of padded audio
         # for each short voice command. Preview and final models have separate locks.
@@ -299,7 +312,7 @@ async def speak(text,voice,assistant):
         elif voice in voice_profiles.PROFILES:
             command=[sys.executable,'-BEs',str(V/'woof_speech.py'),voice,f]
         else:raise Problem('Choose a voice in Settings.')
-        await run(command,text.encode())
+        await run(command,spoken_text(text).encode())
         duration=assistant.gate.prepare(f,text,duplex=assistant.mic and assistant.duplex)
         playback_generation=assistant.protect_playback(text)
         emit(state='Speaking')
@@ -307,15 +320,18 @@ async def speak(text,voice,assistant):
             if assistant.mic and assistant.duplex:
                 ident=str(time.monotonic_ns())
                 assistant.voice_id=ident
+                assistant.voice_began=False
                 assistant.playback=asyncio.get_running_loop().create_future()
                 emit(voiceID=ident,voiceFile=f)
                 try:
                     status=await asyncio.wait_for(assistant.playback,duration+4)
-                    if status!='failed':return
+                    # Retry a failed startup only. Replaying a partially
+                    # delivered clip duplicates its opening syllables.
+                    if status!='failed' or assistant.voice_began:return
                 finally:
                     emit(voiceID=ident)
                     assistant.voice_id=assistant.playback=None
-            assistant.gate.started=time.monotonic()
+            assistant.gate.playback_started()
             await run(['/usr/bin/afplay',f],timeout=180)
         finally:
             assistant.gate.finish()
@@ -343,6 +359,7 @@ class Assistant:
         self.spoken_overlap=False
         self.interrupted_text=''
         self.voice_id=self.playback=None
+        self.voice_began=False
         self.duplex=False
         self.diagnostic=False
         self.duration=0
@@ -883,7 +900,14 @@ class Assistant:
                 self.hist[name].clear()
                 await self.tell(feedback)
                 return
-            if not recall:self.memory.remember(t,simple)
+            if re.fullmatch(r'did (?:it close|you close (?:it|that|the window))|was (?:it|the window) closed',simple,re.I):
+                closed=(self.receipt and time.monotonic()-self.receipt[0]<=120
+                        and self.receipt[2]=='Window closed.')
+                await self.tell('Window closed.' if closed else 'I couldn’t verify a recent window close.')
+                return
+            checking_action=(self.receipt and self.memory.sent and
+                             (simple=='what about now' or grounding.intent(simple)=='result'))
+            if not recall and not checking_action:self.memory.remember(t,simple)
             if incomplete_close(simple):
                 await self.tell('Which window should I close?')
                 return
@@ -1012,10 +1036,13 @@ class Assistant:
                 await self.read(answer[:520])
                 return
             if command:simple=' '.join(command)
-            elif re.match(r'^(?:launch|open|show|focus|switch to)\b',simple,re.I):
+            elif re.match(r'^(?:launch|open|show|focus|switch to|bring up|pull up)\b',simple,re.I):
                 await self.tell('Which app should I bring forward?')
                 return
             if allowed(simple) and self.auto and not self.spoken_overlap and safe_direct(simple):
+                if command:
+                    if not recall:self.memory.remember_launch(t,command[1])
+                    self.memory.mark_sent()
                 self.controlling=True
                 try:
                     emit(state='Acting')
@@ -1023,6 +1050,9 @@ class Assistant:
                 finally:self.controlling=False
                 if self.stop.is_set():return
                 if result is not None:
+                    # Only a known pre-dispatch denial can permit another attempt.
+                    # Timeouts and failed verification may hide a successful launch.
+                    if command and result==ACCESS_REQUIRED:self.memory.sent=False
                     self.record(simple,result)
                     await self.remember_opened(result)
                     if self.stop.is_set():return
@@ -1210,7 +1240,9 @@ class Assistant:
             return
         if op=='playback':
             if self.playback and not self.playback.done() and self.voice_id==m.get('id'):
-                if m['status']=='began':self.gate.started=time.monotonic()
+                if m['status']=='began':
+                    self.voice_began=True
+                    self.gate.playback_started()
                 else:self.playback.set_result(m['status'])
             return
         if op=='cue':

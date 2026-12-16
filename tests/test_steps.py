@@ -344,6 +344,56 @@ class CommandTests(unittest.TestCase):
                 q.ax.AXUIElementPerformAction.assert_not_called()
                 q.perform.assert_not_called()
 
+    def test_checkpoint_cannot_change_the_dispatch_target(self):
+        # The checkpoint writes to the host. An app can change during that IO
+        # without any mouse or keyboard event changing the input counters.
+        cases = [
+            ('click Options', 'focus'), ('click Options', 'document'),
+            ('click Options', 'label'), ('click Options', 'switch'),
+            ('type "Hello"', 'selection'), ('type "Hello"', 'contents'),
+            ('scroll down', 'scrollbar'), ('scroll down', 'position'),
+            ('menu show sidebar', 'menu'),
+        ]
+        for action, change in cases:
+            with self.subTest(change=change):
+                q = self._desktop()
+                q.context.return_value = ('bounds','original')
+                q.find.return_value = [('control',(12,20))]
+                q.point.return_value = (12,20)
+                q.hit.return_value = q.on_display.return_value = True
+                q.attrs.update({
+                    ('control','Role'):'AXCheckBox', ('control','Window'):'chat',
+                    ('control','Title'):'Options', ('control','Enabled'):True, ('control','Value'):0,
+                    (41,'FocusedUIElement'):'field', ('field','Role'):'AXTextField',
+                    ('field','Window'):'chat', ('field','SelectedTextRange'):(0,0), ('field','Value'):'abc',
+                    ('chat','VerticalScrollBar'):'bar', ('bar','Value'):.4,
+                    (41,'MenuBar'):'menu', ('menu','Children'):['view'], ('view','Title'):'View',
+                    ('view','Children'):['item'], ('item','Role'):'AXMenuItem',
+                    ('item','Title'):'Show Sidebar', ('item','Enabled'):True,
+                })
+                q.ax.AXValueGetValue.side_effect = lambda value,*_:(True,value)
+                events = []
+                def checkpoint(stage, index):
+                    events.append((stage,index))
+                    if stage != 'started':return
+                    if change == 'focus':q.front_pid = 42
+                    if change == 'document':q.context.return_value = ('bounds','replacement')
+                    if change == 'label':q.attrs['control','Title'] = 'Other'
+                    if change == 'switch':q.attrs['control','Value'] = 1
+                    if change == 'selection':q.attrs['field','SelectedTextRange'] = (1,0)
+                    if change == 'contents':q.attrs['field','Value'] = 'different'
+                    if change == 'scrollbar':q.attrs['chat','VerticalScrollBar'] = 'other'
+                    if change == 'position':q.attrs['bar','Value'] = .8
+                    if change == 'menu':q.attrs['view','Children'] = []
+                with patch.dict('sys.modules',quick=q):
+                    result = steps.execute([action,'switch to Notes'],lambda:False,lambda _:None,
+                                           checkpoint=checkpoint)
+                self.assertIn('No further actions.',result)
+                self.assertEqual(events,[('started',1),('sealed',0)])
+                q.ax.AXUIElementPerformAction.assert_not_called()
+                q.ax.AXUIElementSetAttributeValue.assert_not_called()
+                q.perform.assert_not_called()
+
     def test_click_requires_target_specific_change_before_continuing(self):
         import effects
         q = self._desktop()

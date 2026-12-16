@@ -43,3 +43,43 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
             await self.a.start('Name a flower')
             await self.a.current
             self.assertFalse(ask.call_args.args[2])
+
+    async def test_loops_never_turn_into_an_input_or_shorten_dictation(self):
+        with patch.object(engine,'emit') as emit, patch.object(self.a,'start',new_callable=AsyncMock) as send:
+            for loop in ('uh, uh, uh, uh, uh, uh.', 'tri-tri-tri-tri-tri-tri-tri'):
+                self.a.ear.decode = lambda x: loop
+                await self.a.partial(None, self.a.epoch)
+                await self.a.recognize(None, self.a.epoch)
+            self.assertFalse(any(c.kwargs.get('heard') for c in emit.call_args_list))
+            send.assert_not_awaited()
+            original = 'Type ha ha ha ha ha ha on the page.'
+            self.a.ear.decode = lambda x: original
+            await self.a.recognize(None, self.a.epoch)
+            send.assert_awaited_once_with(original)
+
+    def test_preceding_loud_click_does_not_hide_quiet_speech(self):
+        import numpy as np
+        from unittest.mock import Mock
+        listener = engine.Listener()
+        listener.detector = Mock()
+        listener.detector.update.return_value = 0.
+        listener.add(np.full(640,.18,dtype='<f4').tobytes(),16000)
+        listener.detector.update.return_value = .94
+        for _ in range(10):
+            listener.add(np.full(640,.0004,dtype='<f4').tobytes(),16000)
+        self.assertGreaterEqual(listener.voiced, 2400)
+
+    def test_isolated_click_does_not_set_the_decoder_gain(self):
+        import numpy as np
+        from unittest.mock import Mock
+        listener = engine.Listener()
+        listener.model = Mock()
+        listener.model.transcribe.return_value = []
+        samples = np.full(16000,.0004,dtype='<f4')
+        samples[0] = .9
+        listener.decode(samples)
+        audio = listener.model.transcribe.call_args.args[0]
+        self.assertGreater(np.std(audio[:13000]), .01)
+        self.assertGreater(float(audio[3000]), .03)
+        self.assertLessEqual(float(np.abs(audio).max()), 1.)
+        self.assertAlmostEqual(float(samples[3000]), .0004)

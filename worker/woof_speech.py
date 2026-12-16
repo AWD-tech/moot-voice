@@ -25,9 +25,9 @@ def model_root():
 
 
 def spoken_text(text):
-    # Give Woof an explicit syllable boundary. The actual command, answer
+    # Give each voice two distinct spoken syllables. The actual command, answer
     # and dictation text always keep their original spelling.
-    return re.sub(r'\bretry\b', lambda m: 'Ree-try' if m[0][0].isupper() else 'ree-try',
+    return re.sub(r'\bre-?try\b', lambda m: 'Ree try' if m[0][0].isupper() else 'ree try',
                   text, flags=re.I)
 
 

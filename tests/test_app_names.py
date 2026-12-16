@@ -91,6 +91,20 @@ class AppNameTests(unittest.TestCase):
         app.localizedName.return_value='FreeMilk'
         self.assertTrue(steps._Mac(Mock(),lambda:False)._matches(app,'Free Milk'))
 
+    def test_named_window_requests_keep_browser_identity(self):
+        for phrase,command in [
+            ('show Google Chrome on my Mac', ('show','Google Chrome')),
+            ('show Google Chrome to me', ('show','Google Chrome')),
+            ('bring the Chrome browser to the front', ('show','Chrome browser')),
+            ('pull up Google Chrome', ('show','Google Chrome')),
+            ('open up Google Chrome', ('open','Google Chrome')),
+            ('minimize the Chrome browser window that I have open on my Mac', ('minimize','Chrome browser')),
+        ]:
+            self.assertEqual(window_command(phrase),command,phrase)
+        for phrase in ('bring the Pay button to the front','pull up Safari then click Send',
+                       'open up the link','bring Chrome to the front and submit'):
+            self.assertIsNone(window_command(phrase),phrase)
+
 
 class QueryTests(unittest.IsolatedAsyncioTestCase):
     async def test_minimize_chrome_browser_reaches_verified_window(self):
@@ -264,6 +278,40 @@ class AppFocusTests(unittest.TestCase):
                           (('app','FocusedWindow'),None),(('win','Subrole'),'AXDialog')]:
             with self.subTest(key=key,value=value),patch.dict(self.values,{key:value}):
                 self.assertIn('verify',self.show())
+
+    def test_show_multiple_documents_uses_app_focus_without_choosing_a_document(self):
+        self.values.update({('app','Windows'):['win','second'], ('app','FocusedWindow'):None,
+                            ('second','Subrole'):'AXStandardWindow',('second','Minimized'):False})
+        def activate(options):
+            self.values['app','FocusedWindow']='second'
+            return True
+        self.owner.activateWithOptions_.side_effect=activate
+        self.assertEqual(self.show(),'Focused SampleWriter.')
+        self.workspace.openURL_.assert_not_called()
+        self.ax.AXUIElementSetAttributeValue.assert_not_called()
+        self.ax.AXUIElementPerformAction.assert_not_called()
+
+    def test_minimize_can_use_visible_main_but_never_an_arbitrary_window(self):
+        self.values.update({('app','Windows'):['win','a','b'], ('win','Minimized'):True,
+                            ('a','Subrole'):'AXStandardWindow',('a','Minimized'):False,
+                            ('b','Subrole'):'AXStandardWindow',('b','Minimized'):False})
+        self.assertIsNone(quick.choose_window('app','minimize'))
+        self.values['app','MainWindow']='b'
+        self.assertEqual(quick.choose_window('app','minimize'),'b')
+        self.values['app','FocusedWindow']='sheet'
+        self.assertIsNone(quick.choose_window('app','minimize'))
+
+    def test_show_followup_cannot_capture_a_background_or_replaced_window(self):
+        request={'name':'SampleWriter','verb':'focus'}
+        self.front.return_value=456
+        self.assertFalse(self.ref.identify(request).get('ref'))
+        self.front.return_value=123
+        target=self.ref.identify(request)
+        self.assertTrue(target.get('ref'))
+        self.values['app','FocusedWindow']='another'
+        result=self.ref.act({'ref':target['ref'],'verb':'minimize'},self.stop)
+        self.assertIn('changed',result)
+        self.ax.AXUIElementSetAttributeValue.assert_not_called()
 
     def test_focus_must_still_be_listed_after_activation(self):
         def activate(options):

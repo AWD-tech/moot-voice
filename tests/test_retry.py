@@ -59,6 +59,38 @@ class RecallTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.say('Repeat that.'),'Paris.')
         self.assertEqual(self.provider.await_count,2)
 
+    async def test_named_show_recalls_words_and_only_retries_before_dispatch(self):
+        denied='Allow Moot in System Settings → Privacy & Security → Accessibility, then try again.'
+        self.driver.side_effect=[denied,'Focused Google Chrome.',{'name':'Google Chrome','ref':'chrome'}]
+        phrase='Okay, show Google Chrome.'
+        self.assertEqual(await self.say(phrase),denied)
+        self.assertEqual(await self.say('What is the last thing I asked you?'),phrase)
+        self.assertEqual(await self.say('Try that command again.'),'Focused Google Chrome.')
+        self.assertEqual(await self.say('What did I just ask?'),phrase)
+        self.assertIn('already tried',await self.say('Retry.'))
+        self.assertEqual([c.args[0] for c in self.driver.await_args_list],[
+            'show Google Chrome','show Google Chrome',{'name':'Google Chrome','verb':'focus'}])
+        self.provider.assert_not_awaited()
+
+    async def test_unverified_launch_and_pronoun_never_replay(self):
+        self.driver.return_value='I couldn’t verify that the requested app opened.'
+        await self.say('Open Google Chrome.')
+        self.assertIn('already tried',await self.say('Retry.'))
+        self.assertEqual(await self.say('Minimize it.'),'Which window?')
+        self.assertEqual(self.driver.await_count,1)
+        self.provider.assert_not_awaited()
+
+    async def test_status_check_does_not_lose_the_original_command_or_allow_replay(self):
+        phrase='OK, minimize the Chrome browser.'
+        self.driver.side_effect=[{'name':'Google Chrome','ref':'win'},'Minimized.','It’s minimized.']
+        self.assertEqual(await self.say(phrase),'Minimized.')
+        self.assertEqual(await self.say('What did I just ask?'),phrase)
+        self.assertEqual(await self.say('Did you minimize it?'),'It’s minimized.')
+        self.assertEqual(await self.say('What did I just ask?'),phrase)
+        self.assertIn('already tried',await self.say('Retry.'))
+        self.assertEqual(self.driver.await_count,3)
+        self.provider.assert_not_awaited()
+
     async def test_stop_clear_change_provider_and_timeout(self):
         for op in ('stop','clear','options','timeout'):
             await self.say('What is the capital of France?')
@@ -78,8 +110,9 @@ class RecallTests(unittest.IsolatedAsyncioTestCase):
         self.driver.assert_not_awaited()
         self.provider.assert_not_awaited()
 
-    def test_woof_only_respells_whole_word(self):
-        self.assertEqual(woof_speech.spoken_text('Retry, retrying, retry.'),'Ree-try, retrying, ree-try.')
+    def test_pronunciation_only_respells_whole_word(self):
+        self.assertEqual(woof_speech.spoken_text('Retry, retrying, retry, re-try.'),
+                         'Ree try, retrying, ree try, ree try.')
 
     def test_soft_speech_and_silence(self):
         ear=engine.Listener()
