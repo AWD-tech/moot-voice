@@ -1,0 +1,16 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+out="$PWD/../.build"
+mkdir -p "$out"
+scheme="${1:-MootDeveloper}"
+dest="${2:-device}"
+action=build
+case "$dest" in
+ device) target="generic/platform=iOS";;
+ simulator) target="generic/platform=iOS Simulator";;
+ catalyst) target="platform=macOS,variant=Mac Catalyst";;
+ *) exit 2;;
+esac
+if [[ "$scheme" == MootDeveloper && "$dest" != catalyst ]]; then action=build-for-testing; fi
+exec xcodebuild -quiet -project Moot.xcodeproj -scheme "$scheme" -destination "$target" -derivedDataPath "$out/Phone" -configuration Debug -jobs 2 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO ONLY_ACTIVE_ARCH=YES ARCHS=arm64 "$action"

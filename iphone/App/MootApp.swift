@@ -1,0 +1,396 @@
+import EventKitUI
+import PhotosUI
+import SwiftUI
+
+#if !MOOT_SMOKE
+  @main struct MootApp: App {
+    @StateObject private var model = Assistant()
+    var body: some Scene {
+      WindowGroup { Root(model: model) }
+    }
+  }
+
+#endif
+
+struct Root: View {
+  @ObservedObject var model: Assistant
+  @Environment(\.scenePhase) private var scene
+  @State private var chosen: PhotosPickerItem?
+  @State private var settings = false
+  private var voice: Voice { model.voice }
+  var body: some View {
+    TabView(selection: $model.selected) {
+      NavigationStack {
+        Home(model: model, voice: voice)
+          .navigationTitle("Moot").navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+              Button {
+                model.aloud.toggle()
+                if !model.aloud { voice.stop() }
+              } label: {
+                Label(
+                  model.aloud ? "Mute replies" : "Speak replies",
+                  systemImage: model.aloud ? "speaker.wave.2" : "speaker.slash"
+                )
+                .symbolRenderingMode(.monochrome).foregroundStyle(Color.primary)
+              }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+              Button {
+                model.cancel()
+                settings = true
+              } label: {
+                Label("Settings", systemImage: "gearshape")
+              }
+            }
+          }
+      }.tabItem { Label("Talk", systemImage: "waveform") }.tag(0)
+      NavigationStack { WorkList(model: model) }
+        .tabItem { Label("Work", systemImage: "checklist") }.tag(1)
+      NavigationStack { MacPairingView().navigationTitle("Pair a Mac") }
+        .tabItem { Label("Mac", systemImage: "laptopcomputer") }.tag(2)
+      #if MOOT_DEVELOPER
+        LabView(request: $model.deviceRequest).tabItem { Label("Developer", systemImage: "hammer") }
+          .tag(3)
+      #endif
+    }
+    .onChange(of: model.selected) { _, value in if value != 0 { model.cancel() } }
+    .onChange(of: scene) { _, value in
+      if value == .active { shortcut() }
+      if value == .background { model.background() }
+      if value != .active && model.offer != nil { model.cancel() }
+    }
+    .onAppear {
+      #if MOOT_DEVELOPER
+        if ProcessInfo.processInfo.arguments.contains("-supervisedSession") { model.selected = 3 }
+      #endif
+      shortcut()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: ShortcutInbox.opened)) { _ in shortcut() }
+    .onOpenURL { model.callback($0) }
+    .photosPicker(isPresented: $model.picker, selection: $chosen, matching: .images)
+    .onChange(of: chosen) { _, value in
+      if let value {
+        model.scan(value)
+        chosen = nil
+      }
+    }
+    .sheet(isPresented: $settings) { Preferences(model: model) }
+    .sheet(item: $model.sheet) { item in
+      switch item {
+      case .share(let text): ShareSheet(text: text)
+      case .event:
+        EventSheet { result in
+          model.sheet = nil
+          model.reply(
+            result == .saved ? "Calendar reported a save." : "Calendar draft closed.", read: false)
+        }.interactiveDismissDisabled()
+      }
+    }
+    .sheet(item: $model.offer, onDismiss: { model.didCloseReview() }) { item in
+      NavigationStack {
+        ScrollView {
+          Text(verbatim: item.action.detail).font(.title3).frame(
+            maxWidth: .infinity, alignment: .leading
+          ).padding()
+        }.navigationTitle(item.action.title).navigationBarTitleDisplayMode(.inline)
+          .safeAreaInset(edge: .bottom) {
+            VStack {
+              Button(item.action.title) { model.confirm(item.id) }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+              Button("Cancel", role: .cancel) {
+                model.cancel()
+                model.reply("Cancelled.", read: false)
+              }
+              .frame(minHeight: 44)
+            }.padding()
+          }
+      }.presentationDetents([.medium, .large])
+    }
+    .overlay { if scene == .background { Color(uiColor: .systemBackground).ignoresSafeArea() } }
+  }
+  func shortcut() {
+    guard scene == .active,
+      let until = UserDefaults.standard.object(forKey: ShortcutInbox.key) as? Date
+    else { return }
+    UserDefaults.standard.removeObject(forKey: ShortcutInbox.key)
+    if until > Date(), !voice.listening, model.sheet == nil, !settings, !model.picker {
+      model.talk()
+    }
+  }
+}
+
+struct Home: View {
+  @ObservedObject var model: Assistant
+  @ObservedObject var voice: Voice
+  @FocusState var keyboard: Bool
+  @Environment(\.colorScheme) private var color
+  var status: String {
+    if voice.listening { return "Listening" }
+    if voice.speaking { return "Speaking" }
+    if model.busy { return "Working" }
+    return "Ready"
+  }
+  var body: some View {
+    ScrollView {
+      VStack(spacing: 22) {
+        if let task = model.board.active {
+          Button {
+            model.selected = 1
+          } label: {
+            Label(task.title, systemImage: "circle.inset.filled").lineLimit(2)
+              .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
+              .background(.thinMaterial, in: Capsule())
+          }.accessibilityHint("Open tasks")
+        }
+        VStack(spacing: 12) {
+          Button {
+            keyboard = false
+            model.talk()
+          } label: {
+            Image(systemName: voice.listening ? "waveform" : "mic.fill")
+              .font(.system(size: 40, weight: .medium)).frame(width: 106, height: 106)
+              .foregroundStyle(Color(uiColor: .systemBackground))
+              .background(Color.primary, in: Circle())
+              .overlay { if voice.listening { Circle().stroke(.green, lineWidth: 4) } }
+              .padding(10).background(.ultraThinMaterial, in: Circle())
+              .shadow(color: .black.opacity(0.12), radius: 15, y: 6)
+          }
+          .buttonStyle(.plain).accessibilityLabel(
+            voice.listening ? "Finish speaking" : "Start listening"
+          )
+          .accessibilityHint("One request at a time. Tap again to finish.")
+          .accessibilityIdentifier("microphone")
+          Text(status).font(.headline).foregroundStyle(.secondary)
+          if voice.speaking || voice.listening || model.busy {
+            Button("Stop", systemImage: "stop.fill") { model.send("stop") }
+              .controlSize(.large).buttonStyle(.bordered).accessibilityIdentifier("stop")
+          }
+        }.padding(.top, 12)
+        VStack(spacing: 10) {
+          if !model.request.isEmpty && !voice.listening {
+            Text(verbatim: model.request).font(.subheadline).foregroundStyle(.secondary)
+          }
+          Text(
+            verbatim: voice.listening
+              ? (voice.interim.isEmpty ? "Go ahead…" : voice.interim) : model.answer
+          )
+          .font(.system(.title2, design: .rounded, weight: .semibold)).multilineTextAlignment(
+            .center
+          )
+          .accessibilityIdentifier("answer").textSelection(.enabled)
+          if !voice.status.isEmpty { Text(voice.status).font(.callout).foregroundStyle(.secondary) }
+          if model.saveWarning {
+            Text("Local storage is unavailable. New changes may be lost.").foregroundStyle(.orange)
+          }
+        }
+        if let photo = model.photo {
+          Screenshot(photo: photo, box: model.highlight)
+          HStack {
+            Button("Read text") { model.send("Read screenshot") }
+            Button("Remove", role: .destructive) { model.clearImage() }
+          }.buttonStyle(.bordered).controlSize(.large)
+        } else if !voice.listening && !model.busy {
+          VStack(spacing: 6) {
+            suggestion("Choose a screenshot", icon: "photo") { model.choose() }
+            suggestion("Add a task", icon: "plus.circle") {
+              model.input = "Add task "
+              keyboard = true
+            }
+            suggestion("Take a note", icon: "square.and.pencil") {
+              model.input = "Note "
+              keyboard = true
+            }
+          }.padding(.top, 6)
+        }
+      }.padding(.horizontal, 22).frame(maxWidth: 610).frame(maxWidth: .infinity)
+    }
+    .scrollDismissesKeyboard(.interactively)
+    .background {
+      LinearGradient(
+        colors: [
+          Color(red: 0.53, green: 0.63, blue: 0.37).opacity(color == .dark ? 0.20 : 0.17),
+          Color(uiColor: .systemBackground),
+        ], startPoint: .top, endPoint: .bottom
+      ).ignoresSafeArea()
+    }
+    .safeAreaInset(edge: .bottom) {
+      HStack {
+        TextField("Ask Moot", text: $model.input, axis: .vertical).lineLimit(1...4)
+          .focused($keyboard).font(.body).padding(.leading, 18).accessibilityIdentifier("request")
+        Button {
+          keyboard = false
+          voice.cue(.send)
+          model.send(model.input)
+        } label: {
+          Image(systemName: "arrow.up").font(.title3.bold()).frame(width: 46, height: 46)
+            .foregroundStyle(Color(uiColor: .systemBackground)).background(.primary, in: Circle())
+        }.accessibilityLabel("Send").accessibilityIdentifier("send")
+          .disabled(model.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }.padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 30))
+        .padding(.horizontal, 16).padding(.vertical, 10).frame(maxWidth: 650)
+    }
+  }
+  func suggestion(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack(spacing: 12) {
+        Image(systemName: icon).frame(width: 24)
+        Text(title).multilineTextAlignment(.leading)
+        Spacer()
+        Image(systemName: "chevron.right").font(.footnote.weight(.medium)).foregroundStyle(
+          .secondary)
+      }.padding(.horizontal, 14).frame(minHeight: 48)
+    }.tint(.primary).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 17))
+  }
+}
+
+struct Screenshot: View {
+  let photo: UIImage
+  let box: CGRect?
+  var body: some View {
+    Image(uiImage: photo).resizable().scaledToFit()
+      .overlay {
+        GeometryReader { proxy in
+          if let box {
+            let size = proxy.size
+            let d = max(26, max(size.width * box.width, size.height * box.height) + 12)
+            Circle().stroke(.black, lineWidth: 6).overlay(Circle().stroke(.white, lineWidth: 3))
+              .frame(width: d, height: d)
+              .position(x: size.width * box.midX, y: size.height * (1 - box.midY))
+          }
+        }.allowsHitTesting(false)
+      }
+      .frame(maxHeight: 380).accessibilityLabel("Your selected screenshot")
+  }
+}
+
+struct WorkList: View {
+  @ObservedObject var model: Assistant
+  @State private var task = ""
+  var body: some View {
+    List {
+      Section("Tasks") {
+        HStack {
+          TextField("New task", text: $task)
+          Button("Add") {
+            if model.board.add(task) {
+              task = ""
+              model.save()
+            }
+          }
+          .disabled(
+            task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || task.count > 160
+              || model.board.items.count >= 100)
+        }
+        ForEach(Array(model.board.items.enumerated()), id: \.element.id) { index, item in
+          VStack(alignment: .leading, spacing: 7) {
+            Text("\(index+1). \(item.title)").font(.body.weight(.medium))
+            HStack {
+              Text(item.state.rawValue.capitalized).font(.footnote).foregroundStyle(.secondary)
+              Spacer()
+              if item.state == .active {
+                Button("Pause") {
+                  model.board.pause()
+                  model.save()
+                }
+                Button("Finish") {
+                  model.board.finish(item.id)
+                  model.save()
+                }
+              } else if item.state != .finished {
+                Button("Resume") {
+                  model.board.resume(item.id)
+                  model.save()
+                }
+              }
+            }.buttonStyle(.bordered).controlSize(.regular)
+          }
+        }
+      }
+      Section("Your note") {
+        TextField("Start writing", text: $model.note, axis: .vertical)
+          .lineLimit(4...20).onChange(of: model.note) { _, _ in model.save() }
+        HStack {
+          Button("Read aloud") { model.send("Read my note") }
+          Spacer()
+          Button("Share") { model.send("Share note") }
+        }.buttonStyle(.bordered).disabled(model.note.isEmpty)
+      }
+      Section {
+        Button("New calendar event") { model.send("New event") }
+      } footer: {
+        Text(
+          "Tasks and notes stay on this device. Starting a task tracks its status. It won’t run an app in the background."
+        )
+      }
+    }.navigationTitle("Work")
+  }
+}
+
+struct Preferences: View {
+  @Environment(\.dismiss) private var dismiss
+  @ObservedObject var model: Assistant
+  @AppStorage("interactionSounds") private var sounds = true
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("Voice") {
+          Toggle("Speak replies", isOn: model.$aloud)
+          Toggle("Button sounds", isOn: $sounds)
+          Slider(value: model.$speed, in: 0.3...0.62, step: 0.01) { Text("Speech rate") }
+            .accessibilityLabel("Speech rate")
+        }
+        Section {
+          Toggle("On-device chat", isOn: model.$useModel).disabled(!model.available)
+        } footer: {
+          Text(
+            model.available
+              ? "General questions use the Apple model on this device. Chat can’t run actions."
+              : "Apple’s on-device model is unavailable. Voice commands and typed shortcuts still work where supported."
+          )
+        }
+        Section("Try saying") {
+          ForEach(
+            [
+              "Remind me to pack lunch", "Run shortcut Morning Light",
+              "Run shortcut Log Note with input Pick up milk",
+              "New task plan the trip", "Resume task 1", "Note pack a charger",
+              "Add to note sunglasses", "Read my note", "Read screenshot", "Circle Save",
+              "Show on map Toronto", "New event", "Stop",
+            ], id: \.self
+          ) { Text($0) }
+        }
+        Text(
+          "Speech requires an installed on-device language. Tap the microphone to interrupt a spoken reply. To control other apps, use Voice Control."
+        )
+      }.navigationTitle("Settings").toolbar { Button("Done") { dismiss() } }
+    }
+  }
+}
+
+struct ShareSheet: UIViewControllerRepresentable {
+  let text: String
+  func makeUIViewController(context: Context) -> UIActivityViewController {
+    UIActivityViewController(activityItems: [text], applicationActivities: nil)
+  }
+  func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+struct EventSheet: UIViewControllerRepresentable {
+  let completion: (EKEventEditViewAction) -> Void
+  final class Delegate: NSObject, EKEventEditViewDelegate {
+    var callback: (EKEventEditViewAction) -> Void
+    init(_ callback: @escaping (EKEventEditViewAction) -> Void) { self.callback = callback }
+    func eventEditViewController(
+      _ controller: EKEventEditViewController, didCompleteWith action: EKEventEditViewAction
+    ) { callback(action) }
+  }
+  func makeCoordinator() -> Delegate { Delegate(completion) }
+  func makeUIViewController(context: Context) -> EKEventEditViewController {
+    let editor = EKEventEditViewController()
+    editor.eventStore = EKEventStore()
+    editor.editViewDelegate = context.coordinator
+    return editor
+  }
+  func updateUIViewController(_ controller: EKEventEditViewController, context: Context) {}
+}

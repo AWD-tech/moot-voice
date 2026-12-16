@@ -1,0 +1,383 @@
+import FoundationModels
+import PhotosUI
+import SwiftUI
+
+@MainActor final class Assistant: ObservableObject {
+  private let phone = PhoneActions()
+  #if MOOT_DEVELOPER
+    @Published var deviceRequest: DeviceCommand?
+  #endif
+  func callback(_ url: URL) {
+    guard let status = phone.handle(url), !busy, offer == nil, sheet == nil else { return }
+    reply(status, read: false)
+  }
+  @Published var input = ""
+  @Published var answer = "How can I help?"
+  @Published var request = ""
+  @Published var busy = false
+  @Published var board = Board()
+  @Published var note = ""
+  @Published var photo: UIImage?
+  @Published var snapshot: Snapshot?
+  @Published var highlight: CGRect?
+  @Published var offer: Approval?
+  @Published var picker = false
+  @Published var sheet: Prompt?
+  private var approvedSheet: Prompt?
+  func didCloseReview() {
+    guard let pending = approvedSheet else { return }
+    approvedSheet = nil
+    sheet = pending
+  }
+  @Published var selected = 0
+  @Published var saveWarning = false
+  enum Prompt: Identifiable {
+    case share(String)
+    case event
+    var id: Int {
+      if case .event = self { return 1 }
+      return 0
+    }
+  }
+  @AppStorage("readReplies") var aloud = true
+  @AppStorage("speed") var speed = 0.49
+  @AppStorage("useModel") var useModel = false
+  let voice = Voice()
+  private var generation = UUID()
+  private var work: Task<Void, Never>?
+  private var expiry: Task<Void, Never>?
+  private var revision = UUID()
+  private var lastSpoken = ""
+  private var previous: [String] = []
+  private struct Save: Codable {
+    var board: Board
+    var note: String
+  }
+  private var file: URL { URL.applicationSupportDirectory.appending(path: "MootWork.json") }
+  private let persist: Bool
+  init(persist: Bool = true) {
+    self.persist = persist
+    if persist && FileManager.default.fileExists(atPath: file.path) {
+      do {
+        let state = try JSONDecoder().decode(Save.self, from: Data(contentsOf: file))
+        board = state.board
+        board.restore()
+        note = state.note
+      } catch { saveWarning = true }
+    }
+    voice.onText = { [weak self] text in self?.send(text) }
+  }
+  func save() {
+    revision = UUID()
+    guard persist, !saveWarning else { return }
+    do {
+      try FileManager.default.createDirectory(
+        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      let data = try JSONEncoder().encode(Save(board: board, note: note))
+      try data.write(to: file, options: [.atomic, .completeFileProtection])
+    } catch { saveWarning = true }
+  }
+  var available: Bool {
+    if #available(iOS 26, macCatalyst 26, *) {
+      if case .available = SystemLanguageModel.default.availability { return true }
+    }
+    return false
+  }
+  func cancel() {
+    work?.cancel()
+    work = nil
+    generation = UUID()
+    voice.stop()
+    busy = false
+    offer = nil
+    approvedSheet = nil
+  }
+  func clearImage() {
+    expiry?.cancel()
+    photo = nil
+    snapshot = nil
+    highlight = nil
+    if answerFromImage {
+      answer = "Choose a new screenshot."
+      lastSpoken = ""
+      answerFromImage = false
+      voice.stop()
+    }
+  }
+  private var answerFromImage = false
+  func background() {
+    cancel()
+    clearImage()
+    request = ""
+    answer = "Ready"
+    lastSpoken = ""
+    previous = []
+  }
+  func talk() {
+    if voice.listening {
+      voice.finish()
+      return
+    }
+    cancel()
+    selected = 0
+    voice.toggle()
+  }
+  func reply(_ text: String, read: Bool = true, force: Bool = false) {
+    answerFromImage = false
+    answer = text
+    lastSpoken = read ? text : ""
+    if read && (aloud || force) { voice.speak(text, rate: Float(speed)) }
+  }
+  func send(_ raw: String) {
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return }
+    cancel()
+    input = ""
+    selected = 0
+    request = text
+    if text.count > 2000 {
+      reply("Use a shorter request.")
+      return
+    }
+    if let action = PhoneAction.parse(text) {
+      review(.phone(action))
+      return
+    }
+    if text.range(
+      of: #"(?i)^(?:please )?(?:remind me|add (?:a )?reminder|run (?:my )?shortcut)\b"#,
+      options: .regularExpression) != nil
+    {
+      reply("Use a named shortcut or an undated reminder. I haven’t run anything.")
+      return
+    }
+    #if MOOT_DEVELOPER
+      if let action = DeviceCommand.parse(text) {
+        if ProcessInfo.processInfo.arguments.contains("-supervisedSession") {
+          deviceRequest = action
+          selected = 3
+        } else {
+          reply(
+            "This command needs a supervised session. Use the MootSupervised scheme in Xcode, or run a named shortcut."
+          )
+        }
+        return
+      }
+    #endif
+    let command = Request.parse(text)
+    switch command {
+    case .stop:
+      voice.cue(.stop)
+      reply("Stopped.", read: false)
+    case .slower, .faster:
+      speed = min(0.62, max(0.3, speed + (command == .slower ? -0.05 : 0.05)))
+      if lastSpoken.isEmpty {
+        reply("Speech rate adjusted.")
+      } else {
+        voice.speak(lastSpoken, rate: Float(speed))
+      }
+    case .speak(let value): reply(value, force: true)
+    case .add(let title):
+      guard board.add(title) else {
+        reply("Choose a shorter task or clear finished work.")
+        return
+      }
+      save()
+      reply(board.items.last?.state == .active ? "Task started." : "Task queued.")
+    case .pause:
+      guard board.active != nil else {
+        reply("No active task.")
+        return
+      }
+      board.pause()
+      save()
+      reply("Task paused.")
+    case .resume(let n):
+      let target = n.map { $0 - 1 } ?? board.items.firstIndex(where: { $0.state == .paused })
+      guard let i = target, board.items.indices.contains(i), board.resume(board.items[i].id) else {
+        reply("Choose a paused or queued task by number.")
+        return
+      }
+      save()
+      reply("Resumed \(board.items[i].title).")
+    case .finish:
+      guard let id = board.active?.id else {
+        reply("No active task.")
+        return
+      }
+      board.finish(id)
+      save()
+      reply(board.active.map { "Next up, \($0.title)." } ?? "Task finished.")
+    case .list:
+      reply(
+        board.items.isEmpty
+          ? "No tasks yet."
+          : board.items.enumerated().map {
+            "\($0.offset+1). \($0.element.title) · \($0.element.state.rawValue)"
+          }.joined(separator: "\n"))
+    case .replace(let value):
+      if note.isEmpty {
+        note = value
+        save()
+        reply(saveWarning ? "Note is in memory only." : "Note saved.")
+      } else {
+        review(.replace(value))
+      }
+    case .append(let value):
+      guard note.count + value.count < 16000 else {
+        reply("That note is full.")
+        return
+      }
+      note += (note.isEmpty ? "" : "\n") + value
+      save()
+      reply(saveWarning ? "Note is in memory only." : "Note updated.")
+    case .readNote: reply(note.isEmpty ? "Your note is empty." : note, force: true)
+    case .share: if note.isEmpty { reply("Your note is empty.") } else { review(.share(note)) }
+    case .calendar: review(.event)
+    case .maps(let place): review(.maps(place))
+    case .photo: choose()
+    case .current:
+      reply("I can read a screenshot you choose. I can’t see a live screen.", read: false)
+    case .readPhoto, .locate:
+      guard let snapshot, snapshot.fresh(at: Date()) else {
+        choose()
+        return
+      }
+      if case .locate(let term) = command {
+        let lines = snapshot.matches(term)
+        highlight = lines.count == 1 ? lines[0].bounds : nil
+        reply(
+          lines.count == 1
+            ? "Marked on your screenshot."
+            : (lines.isEmpty ? "No match on this image." : "Several matches. Use a longer phrase."))
+      } else {
+        let text = snapshot.lines.map(\.text).joined(separator: "\n")
+        reply(text.isEmpty ? "No readable text." : String(text.prefix(2000)), force: true)
+      }
+      answerFromImage = true
+    case .guidance:
+      reply("I can’t do that directly. Use iPhone Voice Control for taps or a supported shortcut.")
+    case .conversation(let question): converse(question)
+    }
+  }
+  private func review(_ action: External) {
+    reply("Review this request before continuing.", read: false)
+    offer = Approval(action: action, revision: revision, issued: Date())
+  }
+  func confirm(_ id: UUID) {
+    guard let action = Approval.consume(&offer, id: id, revision: revision, now: Date()) else {
+      reply("Review expired. Ask again.")
+      return
+    }
+    voice.cue(.confirm)
+    switch action {
+    case .phone(let action):
+      let activeID = generation
+      let reviewedRevision = revision
+      reply("Checking access…", read: false)
+      phone.execute(
+        action,
+        active: { [weak self] in
+          self?.generation == activeID && self?.revision == reviewedRevision
+        },
+        report: { [weak self] message in
+          guard let self, self.generation == activeID else { return }
+          self.reply(message)
+        })
+    case .share(let text):
+      guard text == note else {
+        reply("The note changed.")
+        return
+      }
+      approvedSheet = .share(text)
+      reply("Choose where to share.", read: false)
+    case .event:
+      approvedSheet = .event
+      reply("Review your calendar draft.", read: false)
+    case .replace(let text):
+      note = text
+      save()
+      reply(saveWarning ? "Note is in memory only." : "Note replaced.")
+    case .maps(let query):
+      var location = URLComponents(string: "https://maps.apple.com/")
+      location?.queryItems = [URLQueryItem(name: "q", value: query)]
+      guard let url = location?.url else {
+        reply("Invalid search.")
+        return
+      }
+      let id = generation
+      UIApplication.shared.open(url) { [weak self] ok in
+        guard let self, self.generation == id else { return }
+        self.reply(ok ? "Search opened. Check the results." : "Maps didn’t open.", read: false)
+      }
+    }
+  }
+  func choose() {
+    cancel()
+    clearImage()
+    selected = 0
+    picker = true
+    reply("Select a screenshot. It stays on this device.", read: false)
+  }
+  func scan(_ item: PhotosPickerItem) {
+    cancel()
+    clearImage()
+    busy = true
+    let id = generation
+    work = Task {
+      do {
+        guard let data = try await item.loadTransferable(type: Data.self), id == generation else {
+          throw ImageReader.Failure.invalid
+        }
+        let (image, reading) = try await ImageReader.read(data)
+        guard id == generation else { return }
+        busy = false
+        photo = image
+        snapshot = reading
+        reply(
+          "Found \(reading.lines.count) lines. Say “Read this” or “Circle” followed by a label.",
+          read: false)
+        expiry = Task {
+          try? await Task.sleep(for: .seconds(120))
+          if !Task.isCancelled && self.snapshot?.id == reading.id { self.clearImage() }
+        }
+      } catch {
+        if generation == id {
+          busy = false
+          reply("Couldn’t read this image. Choose another one.")
+        }
+      }
+    }
+  }
+  private func converse(_ question: String) {
+    guard useModel, available, Snapshot.canReadAloud(question) else {
+      reply(
+        "Try “Note buy milk”, “List tasks” or “Read screenshot”. Chat needs an available on-device model enabled in Settings."
+      )
+      return
+    }
+    if #available(iOS 26, macCatalyst 26, *) {
+      busy = true
+      let id = generation
+      work = Task {
+        do {
+          let model = LanguageModelSession(
+            instructions:
+              "Answer briefly in plain language. You are text-only. You cannot see the device, run tools, approve requests, or claim an action happened."
+          )
+          let result = try await model.respond(
+            to: (previous.suffix(4) + ["User: " + question]).joined(separator: "\n"))
+          guard id == generation else { return }
+          let value = String(result.content.prefix(1200))
+          previous = Array((previous + ["User: " + question, "Assistant: " + value]).suffix(4))
+          busy = false
+          reply(value)
+        } catch {
+          if generation == id {
+            busy = false
+            reply("The on-device model could not answer.")
+          }
+        }
+      }
+    }
+  }
+}

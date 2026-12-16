@@ -1,0 +1,25 @@
+#!/bin/bash
+# Compile and link unsigned SDK artifacts even on hosts lacking a simulator runtime.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+platform="${1:-iphoneos}"
+sdk=$(xcrun --sdk "$platform" --show-sdk-path)
+triple=arm64-apple-ios18.0
+if [[ "$platform" == iphonesimulator ]]; then triple+=-simulator; fi
+out="../.build/$platform"
+mkdir -p "$out"
+common=(-sdk "$sdk" -target "$triple" -parse-as-library -swift-version 5 -j 2 -module-cache-path ../.build/sdk-cache)
+shared=(App/*.swift ../app/InteractionSounds.swift)
+for file in Core/*.swift Pairing/*.swift; do if [[ -f "$file" ]]; then shared+=("$file"); fi; done
+xcrun --sdk "$platform" swiftc "${common[@]}" -module-name MootDeveloper -D MOOT_DEVELOPER "${shared[@]}" Lab/*.swift Developer/*.swift -o "$out/MootDeveloper"
+xcrun --sdk "$platform" swiftc "${common[@]}" -module-name MootPad Pad/*.swift -o "$out/MootPad"
+dev="$(dirname "$(dirname "$sdk")")"
+xcrun --sdk "$platform" swiftc "${common[@]}" -module-name MootDriver -F "$dev/Library/Frameworks" -I "$dev/usr/lib" -L "$dev/usr/lib" Lab/*.swift Driver/*.swift -emit-library -o "$out/MootDriver.dylib"
+if grep -q '^  MootMobile:' project.yml; then
+    xcrun --sdk "$platform" swiftc "${common[@]}" -module-name MootMobile "${shared[@]}" -o "$out/MootMobile"
+    if nm "$out/MootMobile" | grep -E 'LabTicket|MootDriver|LabSession|XCUIApplication' > /dev/null; then
+        echo 'Test driver found in consumer build' >&2
+        exit 1
+    fi
+fi
+file "$out"/Moot*

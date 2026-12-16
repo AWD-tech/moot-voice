@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>local.moot.MacPeer</string>
+    <key>CFBundleExecutable</key>
+    <string>MootMacPeer</string>
+    <key>CFBundleName</key>
+    <string>Moot Mac Peer</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Let your iPhone find this Mac when you choose to pair.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_mootpair._tcp</string>
+    </array>
+</dict>
+</plist>

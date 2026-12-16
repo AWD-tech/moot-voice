@@ -1,0 +1,24 @@
+#!/bin/bash
+# Build a self-closing Catalyst visual test. Run only with --run.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+sdk=$(xcrun --sdk macosx --show-sdk-path)
+out="$PWD/../.build/MootLayout.app"
+mkdir -p "$out/Contents/MacOS"
+cat > "$out/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Moot Layout</string>
+<key>CFBundleExecutable</key><string>Layout</string>
+<key>CFBundleIdentifier</key><string>org.mootvoice.layouttest</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSUIElement</key><true/>
+<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+</dict></plist>
+PLIST
+xcrun --sdk macosx swiftc -sdk "$sdk" -target arm64-apple-ios18.0-macabi -swift-version 5 -parse-as-library -j 2 \
+    -D MOOT_SMOKE -D MOOT_DEVELOPER -Fsystem "$sdk/System/iOSSupport/System/Library/Frameworks" -I "$sdk/System/iOSSupport/usr/include" \
+    -L "$sdk/System/iOSSupport/usr/lib" App/*.swift ../app/InteractionSounds.swift Pairing/*.swift Core/*.swift \
+    Developer/*.swift Lab/*.swift Smoke/Window.swift -o "$out/Contents/MacOS/Layout"
+codesign --force --sign - --timestamp=none "$out"
+if [[ "${1:-}" == --run ]]; then MOOT_RENDER="$PWD/../.build" "$out/Contents/MacOS/Layout"; fi

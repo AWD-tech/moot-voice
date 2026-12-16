@@ -1,6 +1,8 @@
 # Moot for iPhone
 
-**Feasibility study · 16 December 2026 · No iOS build or device results yet**
+**Original feasibility study · 16 December 2026**
+
+See the [iPhone project and test results](../iphone/README.md) for the current implementation. This page describes the original proposal.
 
 Moot can be a hands-free assistant on an iPhone. The key decision is which device performs each action. I would ship voice, task continuity and supported iPhone actions first, with an optional connection to the user's Mac. I would keep unrestricted cross-app automation out of the consumer build.
 

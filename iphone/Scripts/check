@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+swift test -j 2
+bash MacPeer/build.sh
+Scripts/smoke developer
+Scripts/smoke
+for target in iphoneos iphonesimulator; do
+    Scripts/unsigned "$target" "${1:-}"
+    directory="../.build/Bundles/Debug-$target"
+    for product in MootDeveloper MootMobile MootPad MootDriver-Runner; do
+        plutil -lint "$directory/$product.app/Info.plist"
+    done
+    xcrun nm "$directory/MootMobile.app/MootMobile" > "$directory/consumer-symbols.txt"
+    if grep -Eq 'LabSession|MootDriver|LabTicket|XCUIApplication' "$directory/consumer-symbols.txt"; then
+        echo "Unexpected test symbols in consumer build" >&2
+        exit 1
+    fi
+    test -d "$directory/MootDriver-Runner.app/PlugIns/MootDriver.xctest"
+    test ! -e "$directory/MootMobile.app/PlugIns/MootDriver.xctest"
+    test -d "$directory/MootMobile.app/Metadata.appintents"
+    echo "Passed device separation and App Intent package checks for $target."
+done

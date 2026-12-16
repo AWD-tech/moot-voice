@@ -1,0 +1,17 @@
+#!/bin/bash
+# Compile actual iPhone and Simulator bundles without registering devices or signing.
+# Use --without-icon only if actool reports no local iPhone Simulator runtime.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+sdk="${1:-iphoneos}"
+case "$sdk" in iphoneos|iphonesimulator) ;; *) exit 2;; esac
+args=()
+if [[ "${2:-}" == --without-icon ]]; then
+    args=('EXCLUDED_SOURCE_FILE_NAMES=moot.icon' 'ASSETCATALOG_COMPILER_APPICON_NAME=')
+fi
+for product in MootDeveloper MootPad MootDriver MootMobile; do
+    xcodebuild -quiet -project Moot.xcodeproj -target "$product" -sdk "$sdk" -configuration Debug \
+        -jobs 2 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO ARCHS=arm64 \
+        SYMROOT="$PWD/../.build/Bundles" OBJROOT="$PWD/../.build/Objects" \
+        ${args[@]+"${args[@]}"} build
+done

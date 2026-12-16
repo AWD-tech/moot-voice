@@ -1,0 +1,49 @@
+# Moot Mac Peer
+
+Moot Mac Peer is a standalone Mac companion for the iPhone app. You can ask for the name of the app in front or add a short note to the companion’s temporary scratchpad. The Mac app uses no Accessibility, Apple Events, screen recording, microphone or clipboard access.
+
+## Build and test
+
+Use a Mac with macOS 14 or later and Xcode with the iOS 18 SDK or newer. From the repository root, run the following commands.
+
+```sh
+bash iphone/MacPeer/build.sh
+xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios18.0 -typecheck iphone/Pairing/*.swift
+```
+
+The build script runs four offline suites, compiles a sandboxed app for the current Mac, signs it locally and verifies the signature. Find the result at `iphone/MacPeer/.build/Moot Mac Peer.app`. This development build has no distribution signature or notarization. A rebuild may trigger a fresh local network permission prompt.
+
+The offline executable exercises the real pairing protocol, message encryption, note storage and frame limits. It substitutes a fixed app name for the Mac lookup. It never starts a GUI or a listener. Discovery, permission prompts and phone-to-Mac communication need a separate device trial.
+
+## Connect
+
+1. Put both devices on the same trusted local network. Open **Moot Mac Peer** and click **Start pairing**.
+2. In the iPhone app, open the Mac companion and tap **Find a Mac**. Allow local network access on both devices if prompted.
+3. Pick the name shown on your Mac. Compare all eight digits on the two screens. If anything differs or someone else started pairing, cancel on both devices.
+4. Tap **The codes match** on each device. Both confirmations are required for each new session.
+5. Bring an app such as Notes to the front on the Mac. Ask **Which app is in front?** from the phone. Only the app name is requested. The Mac window shows when the name was shared.
+6. Type a short line on the phone and tap **Add note on Mac**. The phone verifies the Mac’s stored text against what you sent. Check the note appears once in the Mac window.
+7. Disconnect on either device. Confirm the notes disappear and a new connection requires approval again.
+
+The scratchpad holds 12 single-line notes of up to 240 characters each. Notes live in this window for the session. Save anything important elsewhere before disconnecting. The phone does not retry an unanswered request.
+
+## Integration
+
+Include all `iphone/Pairing/*.swift` files in the Swift 5 iOS 18 target. Present `MacPairingView()` in a navigation stack. Both bundles need the following keys. The Mac plist already has them.
+
+```xml
+<key>NSBonjourServices</key>
+<array><string>_mootpair._tcp</string></array>
+<key>NSLocalNetworkUsageDescription</key>
+<string>Find your Mac on this network when you choose to pair.</string>
+```
+
+The Mac target also includes `MootMacPeer.swift`, `Info.plist` and the sandbox entitlements. Keep `MacPeer/Tests` out of application targets. The only network entitlement in the Mac app is [incoming connections](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.network.server).
+
+## Session limits and review
+
+- Discovery starts after a button press. The Mac advertises a randomly named Bonjour service and accepts one [local-link connection](https://developer.apple.com/documentation/network/nwparameters/acceptlocalonly). Listening and browsing end when a peer connects. No external server or stored pairing credential is used.
+- Discovery expires after two minutes. Connection setup has 20 seconds and the code check has 90 seconds. An approved session lasts up to ten minutes. Leaving the pairing view, backgrounding the phone app, Mac sleep or user switching ends it. Unanswered requests end the session after 15 seconds.
+- The TCP handshake exchanges SHA-256 commitments followed by ephemeral Curve25519 public keys. Both sides derive independent send, receive and comparison keys with HKDF-SHA256. Approvals, requests and responses are encrypted with ChaChaPoly. Each direction authenticates a packet counter. Invalid frames, tampering, replay and unexpected messages close the connection.
+- The comparison code is the identity check. A service name alone cannot authenticate a Mac. Discovery names and public handshake data are visible on the network. Compare the codes on devices you can see. The pairing design uses [CryptoKit](https://developer.apple.com/documentation/cryptokit) and has not had an independent security audit.
+- A paired phone can request the frontmost app name throughout the session. Pair only with a trusted phone. Messages have a fixed set of operations. Note text is displayed verbatim and cannot run commands or change another app.

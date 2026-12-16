@@ -1,0 +1,161 @@
+import Foundation
+
+/// Exercises the same protocol and note storage as both apps. This executable
+/// doesn't link the view or transport, open sockets, or inspect running apps.
+@main
+struct PairingTests {
+    typealias Session = PairingSession
+    enum TestError: Error { case failed(String) }
+
+    static func check(_ condition: @autoclosure () throws -> Bool, _ reason: String) throws {
+        guard try condition() else { throw TestError.failed(reason) }
+    }
+
+    static func reject(_ operation: () throws -> Void, _ reason: String) throws {
+        do { try operation() } catch { return }
+        throw TestError.failed(reason)
+    }
+
+    struct Peers {
+        var phone = Session(.phone)
+        var mac = Session(.mac)
+
+        mutating func compare() throws {
+            let phoneCommit = phone.hello
+            let macCommit = mac.hello
+            guard case let .reveal(phoneKey) = try phone.accept(macCommit),
+                  case let .reveal(macKey) = try mac.accept(phoneCommit),
+                  case let .compare(a) = try phone.accept(macKey),
+                  case let .compare(b) = try mac.accept(phoneKey),
+                  a == b, a.count == 9, a.filter(\.isNumber).count == 8 else {
+                throw TestError.failed("Comparison codes must agree")
+            }
+        }
+
+        mutating func pair(macFirst: Bool = false) throws {
+            try compare()
+            if macFirst {
+                _ = try phone.accept(mac.approve())
+            } else {
+                _ = try mac.accept(phone.approve())
+            }
+            try check(!phone.paired && !mac.paired, "One approval cannot pair either peer")
+            try reject({ _ = try phone.send(.frontmost) }, "One-sided query")
+            try reject({ _ = try mac.send(.application("Mail")) }, "One-sided app disclosure")
+            if macFirst {
+                _ = try mac.accept(phone.approve())
+            } else {
+                _ = try phone.accept(mac.approve())
+            }
+            try check(phone.paired && mac.paired, "Both approvals are necessary")
+        }
+    }
+
+    static func testPairing() throws {
+        var before = Peers()
+        try reject({ _ = try before.phone.approve() }, "Premature approval")
+        try reject({ _ = try before.mac.accept(Data(repeating: 0, count: 31)) }, "Bad commitment size")
+        var attack = Peers()
+        _ = try attack.phone.accept(attack.mac.hello)
+        try reject({ _ = try attack.phone.accept(Data(repeating: 1, count: 32)) }, "Substituted key")
+        var reflection = Peers()
+        let hello = reflection.phone.hello
+        guard case .reveal(let reflected) = try reflection.phone.accept(hello) else {
+            throw TestError.failed("Missing reveal")
+        }
+        try reject({ _ = try reflection.phone.accept(reflected) }, "Reflected key")
+        // A valid encrypted request must still fail on a Mac that has
+        // received the phone's approval but has never approved locally.
+        var split = Peers()
+        try split.compare()
+        _ = try split.mac.accept(split.phone.approve())
+        var unapprovedMac = split.mac
+        _ = try split.phone.accept(split.mac.approve())
+        let prematureQuery = try split.phone.send(.frontmost)
+        try reject({ _ = try unapprovedMac.accept(prematureQuery) }, "Missing local confirmation")
+        var a = Peers()
+        var b = Peers()
+        try check(a.phone.hello != b.phone.hello, "Fresh session material")
+        try a.pair()
+        try b.pair(macFirst: true)
+        try reject({ _ = try a.phone.approve() }, "Duplicate approval")
+        try reject({ _ = try a.phone.send(.approve) }, "Forged confirmation")
+        try reject({ _ = try a.phone.send(.saved("X")) }, "Wrong-direction receipt")
+        try reject({ _ = try a.mac.send(.frontmost) }, "Wrong-direction command")
+        let query = try a.phone.send(.frontmost)
+        try reject({ _ = try b.mac.accept(query) }, "Cross-session packet")
+        try check(try a.mac.accept(query) == .received(.frontmost), "App query")
+        try reject({ _ = try a.mac.accept(query) }, "Replay")
+    }
+
+    static func testEncryptionAndOrdering() throws {
+        var a = Peers()
+        try a.pair()
+        let text = "Reading list 9146: Loons on Lake Erie."
+        let first = try a.phone.send(.append(text))
+        let second = try a.phone.send(.frontmost)
+        try check(first.range(of: Data(text.utf8)) == nil, "Plaintext note leaked")
+        var changed = first
+        changed[changed.count - 1] ^= 1
+        var receiver = a.mac
+        try reject({ _ = try receiver.accept(changed) }, "Tampered ciphertext")
+        try reject({ _ = try a.mac.accept(second) }, "Out-of-order packet")
+        var truncated = Peers()
+        try truncated.pair()
+        try reject({ _ = try truncated.mac.accept(Data([1, 2, 3])) }, "Truncated encrypted packet")
+        var other = Peers()
+        try other.compare()
+        let approval = try other.phone.approve()
+        try reject({ _ = try other.phone.accept(approval) }, "Reflected approval")
+    }
+
+    static func testRequests() throws {
+        var a = Peers()
+        try a.pair()
+        var pad = Scratchpad()
+        func roundTrip(_ request: Session.Message) throws -> Session.Message {
+            guard case let .received(command) = try a.mac.accept(a.phone.send(request)) else {
+                throw TestError.failed("Missing request")
+            }
+            let response = try pad.respond(to: command) { "Notes" }
+            guard case let .received(reply) = try a.phone.accept(a.mac.send(response)) else {
+                throw TestError.failed("Missing reply")
+            }
+            return reply
+        }
+        try check(try roundTrip(.frontmost) == .application("Notes"), "Application name")
+        try check(try pad.respond(to: .frontmost, frontmost: { nil }) == .unavailable, "Unknown app")
+        let note = "A note with text only, including / and $."
+        try check(try roundTrip(.append(note)) == .saved(note), "Readback")
+        try check(pad.notes == [note], "Stored note")
+        for text in ["", "  ", "a\nb", "\u{202E}ab", String(repeating: "a", count: 241)] {
+            try reject({ _ = try a.phone.send(.append(text)) }, "Invalid note")
+        }
+        for _ in 1..<Scratchpad.capacity {
+            try check(try roundTrip(.append("test")) == .saved("test"), "Note below capacity")
+        }
+        try check(try roundTrip(.append("extra")) == .unavailable, "Capacity")
+        try check(pad.notes.count == Scratchpad.capacity && pad.notes.first == note, "No overwrite")
+    }
+
+    static func testFrames() throws {
+        for length in [1, 32, 255, 256, PairFrame.limit] {
+            let payload = Data(repeating: 42, count: length)
+            let frame = try PairFrame.wrap(payload)
+            try check(PairFrame.length(frame.prefix(2)) == length && frame.dropFirst(2) == payload, "Length prefix")
+        }
+        try reject({ _ = try PairFrame.wrap(Data()) }, "Empty frame")
+        try reject({ _ = try PairFrame.wrap(Data(count: PairFrame.limit + 1)) }, "Oversize frame")
+        for invalid in [Data(), Data([1]), Data([0, 0]), Data([255, 255])] {
+            try check(PairFrame.length(invalid) == nil, "Invalid header")
+        }
+    }
+
+    static func main() throws {
+        try testPairing()
+        try testEncryptionAndOrdering()
+        try testRequests()
+        try testFrames()
+        print("Passed 4 offline suites covering pairing, encryption, requests and framing.")
+    }
+}

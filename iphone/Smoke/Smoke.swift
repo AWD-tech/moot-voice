@@ -1,0 +1,99 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+/// A Mac Catalyst process with in-memory state, no LAN or microphone calls.
+@main struct Smoke {
+  @MainActor static func main() async throws {
+    let defaults = UserDefaults.standard
+    defaults.set(false, forKey: "readReplies")
+    defaults.set(false, forKey: "interactionSounds")
+    let model = Assistant(persist: false)
+    model.aloud = false
+    model.send("Remind me to pack lunch")
+    precondition(model.offer?.action == .phone(.reminder("pack lunch")))
+    model.send("Stop")
+    model.send("Run shortcut Morning Light")
+    precondition(model.offer?.action == .phone(.shortcut(name: "Morning Light", input: nil)))
+    model.send("Cancel")
+    precondition(model.offer == nil)
+    model.send("Remind me tomorrow to pack lunch")
+    precondition(model.offer == nil)
+    model.send("New task Draft a note")
+    model.send("Queue Review")
+    precondition(model.board.items.count == 2 && model.board.active?.title == "Draft a note")
+    model.send("Pause task")
+    model.send("Resume task 1")
+    model.send("Finish task")
+    precondition(model.board.active?.title == "Review")
+    model.send("Note Keep THIS punctuation!")
+    model.send("Add to note Second line.")
+    precondition(model.note == "Keep THIS punctuation!\nSecond line.")
+    model.send("Share note")
+    precondition(model.offer?.action == .share(model.note) && model.sheet == nil)
+    let stale = model.offer!.id
+    model.send("Cancel")
+    model.confirm(stale)
+    precondition(model.sheet == nil)
+    model.send("Share note")
+    model.confirm(model.offer!.id)
+    precondition(model.sheet == nil)
+    model.didCloseReview()
+    guard case .share(let draft) = model.sheet, draft == model.note else {
+      fatalError("Share consent lost")
+    }
+    model.sheet = nil
+    model.send("New event")
+    model.confirm(model.offer!.id)
+    model.didCloseReview()
+    guard case .event = model.sheet else { fatalError("Calendar consent lost") }
+    model.sheet = nil
+    model.send("Replace note with Revised")
+    let token = model.offer!.id
+    model.confirm(token)
+    precondition(model.note == "Revised" && model.offer == nil)
+    model.send("Show on map Montreal")
+    precondition(model.offer?.action == .maps("Montreal") && model.sheet == nil)
+    model.background()
+    precondition(model.offer == nil && model.request.isEmpty && !model.busy)
+    model.send("Tap the red button")
+    precondition(model.answer.contains("Voice Control"))
+    model.send("What about now?")
+    precondition(model.picker && model.photo == nil)
+    model.picker = false
+    print(
+      "Passed board, notes, cancellation, confirmation, interruption, handoff and fresh-image requests."
+    )
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 660, height: 200))
+    let picture = renderer.pngData { _ in
+      UIColor.white.setFill()
+      UIRectFill(CGRect(x: 0, y: 0, width: 660, height: 200))
+      ("Moot sample" as NSString).draw(
+        at: CGPoint(x: 30, y: 56),
+        withAttributes: [.font: UIFont.systemFont(ofSize: 66), .foregroundColor: UIColor.black])
+    }
+    let (image, scan) = try await ImageReader.read(picture)
+    precondition(scan.matches("Moot sample").count == 1)
+    model.snapshot = scan
+    model.photo = image
+    model.send("Circle Moot sample")
+    precondition(model.highlight == scan.lines.first?.bounds)
+    model.send("What about now?")
+    precondition(model.highlight == nil && model.photo == nil && model.snapshot == nil)
+    do {
+      _ = try await ImageReader.read(Data([1, 2, 3]))
+      preconditionFailure("invalid image accepted")
+    } catch ImageReader.Failure.invalid {}
+    print(
+      "Passed local Vision OCR, target geometry, stale-frame removal and corrupt-image rejection.")
+    #if MOOT_DEVELOPER
+      var run = LabSession(id: UUID())
+      run.propose(.check)
+      run.confirm(run.proposed!.nonce)
+      let ticket = run.pending!
+      run.receive(ticket.nonce.uuidString + "-ok")
+      precondition(run.pending == nil && run.report == "Verified in Moot Pad.")
+      print("Passed developer review protocol with synthetic receipt.")
+    #endif
+  }
+}
