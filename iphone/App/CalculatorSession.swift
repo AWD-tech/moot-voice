@@ -563,7 +563,7 @@ import UIKit
         message = Self.receipt(result, command: command)
         if result["target"]?.stringValue == command.app.bundle {
           switch (command, result["status"]?.stringValue) {
-          case (.show, "opened"), (.clock, "navigated"): verified()
+          case (.show, "opened"), (.clock, "navigated"), (.instagramScroll, "scrolled1"): verified()
           default: break
           }
         }

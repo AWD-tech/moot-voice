@@ -358,7 +358,11 @@ import SwiftUI
   private var revision = UUID()
   private var lastSpoken = ""
   private var previous: [String] = []
+  @Published var knowledge = AppKnowledge()
+  @Published var teachingApp: String?
+  private var studying: Task<Void,Never>?
   private struct Save: Codable {
+    var knowledge: AppKnowledge?
     var board: Board
     var note: String
     var bindings: [ShortcutBinding]?
@@ -383,6 +387,7 @@ import SwiftUI
     if persist && FileManager.default.fileExists(atPath: file.path) {
       do {
         let state = try JSONDecoder().decode(Save.self, from: Data(contentsOf: file))
+        knowledge = state.knowledge ?? AppKnowledge()
         board = state.board
         board.restore()
         note = state.note
@@ -416,7 +421,7 @@ import SwiftUI
       try FileManager.default.createDirectory(
         at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
       let data = try JSONEncoder().encode(
-        Save(board: board, note: note, bindings: bindings, routines: learning.saved))
+        Save(knowledge: knowledge, board: board, note: note, bindings: bindings, routines: learning.saved))
       try data.write(to: file, options: [.atomic, .completeFileProtection])
     } catch { saveWarning = true }
   }
@@ -438,6 +443,9 @@ import SwiftUI
     cancelLocal()
   }
   private func cancelLocal() {
+    studying?.cancel()
+    studying = nil
+    teachingApp = nil
     capture = SpokenDraft()
     showProviderSetup = false
     work?.cancel()
@@ -575,11 +583,14 @@ import SwiftUI
       stopWatching()
       return
     }
+    let lastApp = teachingApp
     let source = recentTranslation?.text(at: Date())
     let draftCommand = ReplyDraft.parse(text, editing: replyDraft != nil)
     cancel()
     input = ""
     selected = 0
+    if !away, !supervised, allowSendShortcut, draftCommand == nil,
+      memoryRequest(text, lastApp:lastApp) { return }
     if let task = ProfileTask.parse(text), task.count > 0 || text.lowercased().contains("s instagram") {
       request = text
       // A wake phrase can authorize this exact bounded task only. Shortcut
@@ -747,6 +758,12 @@ import SwiftUI
       return
     }
     let command = Request.parse(text)
+    if allowSendShortcut, !away, !supervised, let name = AppKnowledge.appName(text) {
+      switch command {
+      case .conversation, .guidance: study(name, announce:true); return
+      default: break
+      }
+    }
     switch command {
     case .stop:
       calculator.cancel()
@@ -852,6 +869,68 @@ import SwiftUI
       converse(question)
     }
   }
+  private func memoryRequest(_ text: String, lastApp: String?) -> Bool {
+    let key = AppKnowledge.key(text)
+    if let prefix = ["remember that ", "remember ", "lesson ", "teach it "].first(where: { key.hasPrefix($0) }) {
+      let body = String(text.dropFirst(prefix.count))
+      let app = lastApp ?? AppKnowledge.appName(body) ?? "general"
+      let ok = !saveWarning && knowledge.remember(body, for:app)
+      if ok { save() }
+      reply(ok && !saveWarning ? "Saved on this iPhone." : "I couldn’t save that safely.")
+      return true
+    }
+    for prefix in ["what do you remember about ", "recall ", "forget about "] where key.hasPrefix(prefix) {
+      let name = String(key.dropFirst(prefix.count))
+      if prefix == "forget about " {
+        knowledge.lessons.removeValue(forKey:name)
+        knowledge.guides.removeValue(forKey:name)
+        save()
+        reply(saveWarning ? "Storage unavailable." : "Cleared the entry for " + name + ".")
+      } else {
+        let found = knowledge.recall(name)
+        reply(found.isEmpty ? "No saved lessons for " + name + "." : found.prefix(5).joined(separator:" "),read:false)
+      }
+      return true
+    }
+    if let lastApp, ["teach","teach you","let me teach you","show you"].contains(key) {
+      teachingApp = lastApp
+      reply("Say “Remember” followed by the steps, or choose a screen recording.")
+      return true
+    }
+    if let name = AppKnowledge.appName(text),
+      ["research ", "study ", "learn ", "how do i use ", "help me use ", "teach moot "].contains(where:key.hasPrefix) {
+      request = text
+      study(name,announce:true)
+      return true
+    }
+    return false
+  }
+
+  private func study(_ name: String, announce: Bool) {
+    let key = AppKnowledge.key(name)
+    let old = knowledge.guides[key]
+    if announce { reply("Checking public app previews…",read:false) }
+    studying?.cancel()
+    studying = Task { [weak self] in
+      var guide = old
+      if old == nil || Date().timeIntervalSince(old!.checked) > 604800 {
+        if let fresh = try? await AppResearch.lookup(key) { guide = fresh }
+      }
+      guard let self, !Task.isCancelled else { return }
+      if let guide, guide != old { self.knowledge.guides[key] = guide; self.save() }
+      guard announce, !self.away else { return }
+      self.teachingApp = key
+      let lessons = self.knowledge.recall(key)
+      let labels = guide?.labels.prefix(4).joined(separator:", ") ?? ""
+      if let lesson = lessons.first { self.reply("Your saved lesson for " + key + " — " + lesson,read:false) }
+      else {
+        let hint = labels.isEmpty ? "" : "Public preview text includes " + labels + ". "
+        self.reply(hint + "Could you teach me this step in " + key + "? Say “Remember” and the steps, or choose a recording.",read:false)
+        if self.aloud { self.voice.speak("Could you teach me this step?",rate:Float(self.speed)) }
+      }
+    }
+  }
+
   func startWatching() {
     guard !away, !supervised, learning.canStart, !busy, !waitingForShortcut,
       calculator.pendingReview == nil, !calculator.running else { return }
@@ -870,6 +949,7 @@ import SwiftUI
   }
 
   func reviewNavigation(_ command: DeviceCommand) {
+    if !supervised && !away { study(command.app.rawValue,announce:false) }
     let ticket = learning.session
     calculator.review(command, verified: { [weak self] in
       switch command {
@@ -917,6 +997,7 @@ import SwiftUI
       guard input.isEmpty else { reply("Finish your current draft first.", read: false); return }
       input = step == .newTask ? "Add task " : "Add to note "
       reply("Add your text before submitting.", read: false)
+    case .lesson(let app): study(app,announce:true)
     case .show, .clock, .instagramScroll: break
     case .swipe(let up): reply(up ? "Swipe up in the demonstrated app." : "Swipe down in the demonstrated app.", read: false)
     }

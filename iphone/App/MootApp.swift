@@ -87,7 +87,7 @@ struct Root: View {
       }
       if value == .inactive { model.calculator.pauseChecks() }
       if value == .background {
-        peerLink.pause()
+        peerLink.background()
         ShortcutInbox.clear()
         model.background()
       }
@@ -100,10 +100,14 @@ struct Root: View {
       shortcut()
     }
     .onReceive(NotificationCenter.default.publisher(for: ShortcutInbox.opened)) { _ in shortcut() }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+      if scene == .active { peerLink.resume() }
+    }
     .onReceive(
       NotificationCenter.default.publisher(
         for: UIApplication.protectedDataWillBecomeUnavailableNotification)
     ) { _ in
+      peerLink.pause()
       ShortcutInbox.clear()
       model.protect()
     }
@@ -270,6 +274,12 @@ struct Home: View {
           )
           .accessibilityIdentifier("answer").textSelection(.enabled)
           if voice.speaking { WoofCredit() }
+          if let app = model.teachingApp, model.learning.canStart {
+            DemoImportButton { steps in
+              model.learning.preview([.lesson(app)] + steps.prefix(15))
+              model.selected = 3
+            }
+          }
           if !voice.status.isEmpty { Text(voice.status).font(.callout).foregroundStyle(.secondary) }
           if model.showProviderSetup {
             Button("Choose chat provider") {

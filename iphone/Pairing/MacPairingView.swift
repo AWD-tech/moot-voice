@@ -33,7 +33,7 @@ struct MacPairingView: View {
                 }
                 switch link.phase {
                 case .idle:
-                    if link.remembered { ProgressView("Reconnecting…") } else {
+                    if link.remembered { Text("Pairing saved. Keep both devices awake and Moot running.") } else {
                     Picker("Connection", selection: $tailscale) {
                         Text("Local network").tag(false)
                         Text("Tailscale").tag(true)
@@ -147,7 +147,7 @@ struct MacPairingView: View {
             }
         }
         .onChange(of: tailscale) { _, value in
-            if link.phase == .idle { address = value ? savedPeer : ""; port = ""; link.stop("") }
+            if link.phase == .idle && !link.remembered { address = value ? savedPeer : ""; port = ""; link.stop("") }
         }
         .onDisappear {
             draft = ""
@@ -173,8 +173,8 @@ struct MacPairingView: View {
 
     private var heading: String {
         switch link.phase {
-        case .idle: return "Pair your iPhone and Mac"
-        case .looking: return tailscale ? "Tailscale" : "Local network"
+        case .idle: return link.remembered ? "Waiting for companion" : "Pair your iPhone and Mac"
+        case .looking: return link.tailnetDestination != nil || tailscale ? "Tailscale" : "Local network"
         case .connecting: return "Connecting"
         case .compare: return "Compare both screens"
         case .paired: return "Paired"

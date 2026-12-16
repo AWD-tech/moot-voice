@@ -8,7 +8,7 @@ import AppKit
 #endif
 
 /// All Network callbacks and all UI transitions run on the main queue.
-/// No browser, listener, session key or timer is created at launch.
+/// Only previously approved peers reconnect automatically.
 @MainActor
 final class MacPairingLink: ObservableObject {
     static let serviceType = "_mootpair._tcp"
@@ -49,6 +49,12 @@ final class MacPairingLink: ObservableObject {
         remembered = true
         connectFromMac(phone: phone, mac: mac, port: port)
     }
+    func background() {
+        // Changing apps is the normal path for App Control. Keep the
+        // authenticated pipe (or trusted listener) until the OS suspends it.
+        // An unfinished first pairing always needs both screens visible.
+        if !remembered || trusted == nil { pause() }
+    }
     func pause() {
         paused = true
         retry?.cancel()
@@ -64,7 +70,7 @@ final class MacPairingLink: ObservableObject {
         guard remembered, !paused, trusted != nil else { return }
         retry?.cancel()
         let delay = retryDelay
-        retryDelay = min(16, delay * 2)
+        retryDelay = min(5, delay * 2)
         status = "Waiting for the paired device. Retrying automatically."
         retry = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
@@ -256,11 +262,12 @@ final class MacPairingLink: ObservableObject {
         #else
         do {
             let params = TailnetAddress.parameters(tailscale: true)
+            params.allowLocalEndpointReuse = true
             params.requiredLocalEndpoint = phone.endpoint(port)
             let server = try NWListener(using: params)
             listener = server
             phase = .looking
-            expire(after: 120)
+            if trusted == nil { expire(after: 120) }
             status = "Waiting for the Mac over Tailscale…"
             server.newConnectionHandler = { [weak self, weak server] peer in
                 MainActor.assumeIsolated {
@@ -329,7 +336,7 @@ final class MacPairingLink: ObservableObject {
                     self.status = "Waiting for Tailscale. \(error.localizedDescription)"
                     // Restart only a waiting outbound connection, within the original
                     // deadline. Never retry a handshake or replay paired requests.
-                    if side == .phone {
+                    if (initiatingMac == nil && side == .phone) || (initiatingMac != nil && side == .mac) {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak peer] in
                             guard let self, let peer, self.connection === peer, self.session == nil,
                                   case .waiting = peer.state else { return }

@@ -13,6 +13,7 @@ extension LearnedBehavior where App == DeviceApp, Page == DeviceCommand.Page {
   }
   var title: String {
     switch self {
+    case .lesson(let app): "Demonstration · " + app
     case .tasks: "Show tasks"
     case .newTask: "Start a new task draft"
     case .appendNote: "Start a note addition"
