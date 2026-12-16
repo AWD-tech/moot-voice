@@ -1,5 +1,6 @@
 """Local app discovery with invented names and temporary app bundles."""
 from pathlib import Path
+import plistlib
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -8,6 +9,17 @@ import app_names
 import quick
 import steps
 from window_commands import window_command
+
+
+def browser_bundle(root, name="Google Chrome", short="Chrome", schemes=("http","https")):
+    path = root/(name+".app")
+    (path/'Contents').mkdir(parents=True)
+    (path/'Contents/Info.plist').write_bytes(plistlib.dumps({
+        'CFBundleName':short, 'CFBundleDisplayName':name,
+        'CFBundleIdentifier':'org.moot.tests.'+app_names.key(name),
+        'CFBundleURLTypes':[{'CFBundleURLSchemes':[scheme]} for scheme in schemes],
+    }))
+    return path
 
 
 class AppNameTests(unittest.TestCase):
@@ -48,6 +60,29 @@ class AppNameTests(unittest.TestCase):
             self.assertEqual(quick.WindowReference().identify(
                 {'verb':'minimize','name':'Sample Writer'}),'SampleWriter isn’t running.')
 
+    def test_browser_description_uses_bundle_names_not_substrings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            chrome=browser_bundle(root)
+            other=browser_bundle(root,'Orbit','Orbit')
+            browser=browser_bundle(root,'Sample Browser','Sample Browser')
+            browser_bundle(root,'Chrome Canary','Chrome Canary')
+            browser_bundle(root,'Editor','Editor',('https',))
+            for phrase in ('Chrome browser','google chrome web browser','Chrome','Google Chrome'):
+                self.assertEqual(app_names.installed(phrase,[root]),[chrome],phrase)
+            self.assertEqual(app_names.installed('Orbit browser',[root]),[other])
+            self.assertEqual(app_names.installed('Sample web browser',[root]),[browser])
+            for phrase in ('browser','web browser','Chrom browser','Editor browser','Google browser'):
+                self.assertEqual(app_names.installed(phrase,[root]),[],phrase)
+            real=browser_bundle(root,'Chrome Browser','Chrome Browser',())
+            self.assertEqual(app_names.installed('Chrome Browser',[root]),[real])
+
+    def test_matching_browser_aliases_do_not_silently_pick_a_channel(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            copies=[browser_bundle(root,name) for name in ('Google Chrome','Other Chrome')]
+            self.assertCountEqual(app_names.installed('Chrome browser',[root]),copies)
+
     def test_commands_and_sequences(self):
         self.assertEqual(window_command('minimize the Free Milk app'),('minimize','Free Milk'))
         self.assertEqual(steps.plan('Switch to Free Milk then minimize it then restore FreeMilk'),
@@ -58,6 +93,46 @@ class AppNameTests(unittest.TestCase):
 
 
 class QueryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_minimize_chrome_browser_reaches_verified_window(self):
+        import engine
+        import AppKit
+        with tempfile.TemporaryDirectory() as folder:
+            chrome=browser_bundle(Path(folder))
+            owner=Mock()
+            owner.localizedName.return_value='Google Chrome'
+            owner.bundleURL.return_value=AppKit.NSURL.fileURLWithPath_(str(chrome))
+            owner.processIdentifier.return_value=98765
+            owner.activationPolicy.return_value=0
+            owner.isTerminated.return_value=False
+            events=[]
+            target=quick.WindowReference()
+            sent=[]
+            async def route(request, stop, check):
+                if check=='identify':
+                    return target.identify(request)
+                sent.append((check,request))
+                return 'Minimized.'
+            fake=Mock()
+            fake.NSWorkspace.sharedWorkspace.return_value.runningApplications.return_value=[owner]
+            a=engine.Assistant()
+            a.voice='off'
+            with (patch.object(AppKit,'NSWorkspace',fake.NSWorkspace),
+                  patch.object(quick,'ready',return_value=True),
+                  patch.object(quick,'ax'), patch.object(quick,'choose_window',return_value='win'),
+                  patch.object(quick,'context',return_value=('win','identity')),
+                  patch.object(quick,'missing_app',return_value='No match.'),
+                  patch.object(engine,'direct',side_effect=route),
+                  patch.object(engine,'ask') as provider,
+                  patch.object(engine,'emit',side_effect=lambda **ev:events.append(ev))):
+                for phrase in ('minimize chrome browser','Minimize the Google Chrome browser window.'):
+                    await a.handle(dict(op='send',text=phrase))
+                    await a.current
+                    self.assertEqual([e['answer'] for e in events if e.get('answer')],['Minimized.'])
+                    self.assertEqual(sent,[('reference',{'ref':target.saved[0],'verb':'minimize'})])
+                    sent.clear()
+                    events.clear()
+                provider.assert_not_called()
+
     async def test_local_question_and_follow_up(self):
         import engine
         events=[]

@@ -21,6 +21,25 @@ def key(value):
     return ''.join(c for c in value if c.isalnum())
 
 
+def _browser_names(labels, info):
+    """Allow a spoken browser description only for declared web handlers."""
+    schemes = set()
+    for kind in info.get('CFBundleURLTypes') or ():
+        if hasattr(kind, 'get'):
+            schemes.update(str(s).casefold() for s in kind.get('CFBundleURLSchemes') or ())
+    if not {'http', 'https'} <= schemes:
+        return []
+    aliases = []
+    for label in labels:
+        if not label:
+            continue
+        name = re.sub(r' (?:web )?browser$', '', str(label).strip(), flags=re.I)
+        if literal(name) in ('', 'the', 'my', 'browser', 'web', 'web browser'):
+            continue
+        aliases.extend((name, name+' browser', name+' web browser'))
+    return aliases
+
+
 @lru_cache(maxsize=1024)
 def _names(path, modified):
     import AppKit as kit
@@ -30,6 +49,9 @@ def _names(path, modified):
         info = bundle.infoDictionary() or {}
         for field in ('CFBundleDisplayName','CFBundleName','CFBundleSpokenName'):
             labels.extend((bundle.objectForInfoDictionaryKey_(field),info.get(field)))
+        # Preserve actual bundle names and never strip "browser" from
+        # arbitrary commands or dictation. Aliases rank below visible names.
+        labels.extend(_browser_names(labels, info))
         labels.append(bundle.bundleIdentifier())
         if bundle.bundleIdentifier()=='com.openai.codex':
             labels.append('Codex')
