@@ -6,6 +6,8 @@ enum ProfileTrial {
     let owner: String
     let proof: UUID
     let grid: [String]
+    let known: [String]
+    let progress: ProfileProgress
     let expires: ContinuousClock.Instant
   }
   private static var session: Session?
@@ -14,6 +16,7 @@ enum ProfileTrial {
     let frame: CGRect
   }
   static func run(_ task: ProfileTask, owner: String, proof: UUID?, authorized: () -> Bool) -> [String:JSONValue] {
+    let checkpoint = ContinuousClock.now + .seconds(7)
     let previous = session
     session = nil
     let app = XCUIApplication(bundleIdentifier: DeviceApp.instagram.bundle)
@@ -30,6 +33,8 @@ enum ProfileTrial {
     if let proof {
       guard let previous, previous.owner == owner, previous.proof == proof, previous.expires > .now,
             previous.task == task, task.count > 0 else { return result("expired") }
+      checked = previous.progress.checked
+      liked = previous.progress.liked
       app.activate()
     } else {
       app.open(link)
@@ -51,14 +56,13 @@ enum ProfileTrial {
     func grid() -> [Entry]? {
       guard let (frame, nodes) = snapshot() else { return nil }
       let top = nodes.filter { $0.frame.midY < frame.minY + 0.22 * frame.height }
-      let heading = top.first { node in
-        let name = node.label.lowercased()
-        return [task.handle, "@"+task.handle, task.handle+", verified", task.handle+" verified"].contains(name)
-      }
-      guard let heading,
-        heading.label.lowercased().contains("verified") || top.contains(where: {
-          $0.label.lowercased() == "verified" && $0.frame.intersects(heading.frame.insetBy(dx: -32, dy: -8))
-        }) else { return nil }
+      guard top.contains(where: { heading in
+        let badge = top.contains { node in
+          node.label.lowercased() == "verified" && node.frame != heading.frame &&
+            node.frame.intersects(heading.frame.insetBy(dx: -32, dy: -8))
+        }
+        return task.matchesHeader(heading.label, adjacentBadge: badge)
+      }) else { return nil }
       var cells = [Entry]()
       for node in nodes {
         guard node.elementType == .button, node.isEnabled, frame.contains(node.frame) else { continue }
@@ -75,35 +79,60 @@ enum ProfileTrial {
       guard Set(cells.map(\.label)).count == cells.count else { return nil }
       return cells
     }
-    Thread.sleep(forTimeInterval: 1.1)
-    guard let first = grid() else { return result("noProfile") }
-    if task.count == 0 { return result("profile") }
-    if proof == nil {
-      guard !first.isEmpty, active() else { return result("noGrid") }
+    func checkpointResult(_ labels: [String], known: [String]) -> [String:JSONValue] {
+      guard active(), !labels.isEmpty, grid()?.map(\.label) == labels, active() else { return result("changed") }
       let id = UUID()
       moot.activate()
       guard moot.wait(for: .runningForeground, timeout: 2), authorized() else { return result("blocked") }
-      session = Session(task: task, owner: owner, proof: id, grid: first.map(\.label), expires: .now + .seconds(60))
-      var response = result("profileEvidence")
+      session = Session(task: task, owner: owner, proof: id, grid: labels, known: known,
+        progress: ProfileProgress(checked: checked, liked: liked),
+        expires: .now + .seconds(checked == 0 ? 60 : 8))
+      var response = result(checked == 0 ? "profileEvidence" : "checkpoint")
       response["proof"] = .string(id.uuidString)
       response["handle"] = .string(task.handle)
       return response
     }
-    guard let previous, previous.grid == first.map(\.label) else { return result("changed") }
+    // Allow a slow profile deep link to settle. Never act on a partially loaded grid.
+    var first: [Entry]?
+    for _ in 0..<6 {
+      guard active() else { return result("blocked") }
+      Thread.sleep(forTimeInterval: 0.35)
+      first = grid()
+      if let first, !first.isEmpty || task.count == 0 { break }
+    }
+    guard let first else { return result("noProfile") }
+    if task.count == 0 { return result("profile") }
+    let labels = first.map(\.label)
+    if proof == nil {
+      guard !labels.isEmpty else { return result("noGrid") }
+      return checkpointResult(labels, known: [])
+    }
+    guard let previous, !labels.isEmpty, previous.grid == labels, previous.known.count == checked,
+          previous.expires > .now else { return result("changed") }
     var entries = first
-    var offset = 0
+    var known = previous.known
+    var offset = checked == 0 ? 0 : known.firstIndex(of: labels[0]) ?? -1
+    guard offset >= 0, checked >= offset, checked - offset <= labels.count,
+          known.dropFirst(offset).elementsEqual(labels.prefix(checked - offset)) else { return result("changed") }
     while checked < task.count && active() {
-      if checked >= offset + entries.count {
-        let old = entries.map(\.label)
-        guard let last = old.last, active() else { break }
-        app.swipeUp(velocity: .slow)
-        Thread.sleep(forTimeInterval: 0.6)
-        guard let next = grid(), let overlap = next.firstIndex(where: { $0.label == last }),
-              overlap + 1 < next.count else { break }
-        offset = checked - overlap - 1
+      if checked > previous.progress.checked && ContinuousClock.now >= checkpoint {
+        return checkpointResult(entries.map(\.label), known: known)
+      }
+      if checked == offset + entries.count {
+        guard grid()?.map(\.label) == entries.map(\.label), active() else { break }
+        // Move one row, preserving a visible row for the overlap check.
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.48))
+        guard active() else { break }
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
+        Thread.sleep(forTimeInterval: 0.5)
+        guard let next = grid(), let nextOffset = ProfileProgress.offset(known: known, page: next.map(\.label)) else { break }
+        offset = nextOffset
         entries = next
       }
+      guard entries.indices.contains(checked - offset) else { break }
       let entry = entries[checked - offset]
+      guard !known.contains(entry.label) else { break }
       let tile = app.buttons.matching(NSPredicate(format: "label == %@", entry.label))
       guard tile.count == 1, tile.element.isHittable, tile.element.frame == entry.frame,
         grid()?.map(\.label) == entries.map(\.label), active() else { break }
@@ -131,6 +160,7 @@ enum ProfileTrial {
         guard heart()?.label == "Unlike" else { return result("uncertain") }
         liked += 1
       } else if button.label != "Unlike" { break }
+      known.append(entry.label)
       checked += 1
       if checked == task.count { return result("finished") }
       let back = app.navigationBars.buttons["Back"]

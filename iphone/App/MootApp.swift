@@ -61,6 +61,11 @@ struct Root: View {
     .safeAreaInset(edge: .top, spacing: 0) { WatchLearnBanner(model: model) }
     #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst) && !targetEnvironment(simulator) && !MOOT_SMOKE
     .task {
+      let arguments = ProcessInfo.processInfo.arguments
+      if let i = arguments.firstIndex(of: "--moot-tailnet"), arguments.indices.contains(i + 1),
+         let peer = TailnetAddress(arguments[i + 1]) {
+        UserDefaults.standard.set(peer.text, forKey: "lastTailnetPeer")
+      }
       if await AutomationProvider.importOnRequest() {
         model.reloadActions()
         model.answer = "OpenRouter connected for actions."

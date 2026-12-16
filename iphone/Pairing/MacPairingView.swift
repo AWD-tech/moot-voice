@@ -109,11 +109,6 @@ struct MacPairingView: View {
         .formStyle(.grouped)
         .navigationTitle("Mac companion")
         .onAppear {
-            #if DEBUG && os(iOS)
-            let arguments = ProcessInfo.processInfo.arguments
-            if let i = arguments.firstIndex(of: "--moot-tailnet"), arguments.indices.contains(i+1),
-                let ip = TailnetAddress(arguments[i+1]) { savedPeer = ip.text }
-            #endif
             if let peer = TailnetAddress(savedPeer) {
                 tailscale = true
                 address = peer.text

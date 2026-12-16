@@ -438,15 +438,35 @@ import UIKit
           finish("The provider couldn’t confirm the profile. No likes.")
           return
         }
-        let result = try await phase(proof)
-        let checked = result["checked"]?.stringValue.flatMap(Int.init) ?? -1
-        let liked = result["liked"]?.stringValue.flatMap(Int.init) ?? -1
-        guard (0...task.count).contains(checked), (0...checked).contains(liked) else {
-          finish("Couldn’t check the result. Check Instagram before retrying.")
+        var next = proof
+        var used = Set<UUID>()
+        var progress = ProfileProgress.start
+        // A fresh one-use proof from a completed prefix is the only way to
+        // continue. A timeout, ambiguous tap or lost reply is never retried.
+        while used.insert(next).inserted {
+          guard self.active, token == self.generation, !Task.isCancelled,
+                AutomationProvider.read() == key else { throw CancellationError() }
+          let result = try await phase(next)
+          guard let checked = result["checked"]?.stringValue.flatMap(Int.init),
+                let liked = result["liked"]?.stringValue.flatMap(Int.init),
+                let updated = progress.advancing(checked: checked, liked: liked, limit: task.count) else {
+            finish("Stopped after verifying \(progress.liked) new likes. Check Instagram before retrying.")
+            return
+          }
+          progress = updated
+          let status = result["status"]?.stringValue
+          if status == "checkpoint", checked < task.count,
+             result["handle"]?.stringValue == handle,
+             let id = result["proof"]?.stringValue.flatMap(UUID.init(uuidString:)) {
+            next = id
+            self.status = "Checked \(checked) of \(task.count) posts."
+            continue
+          }
+          let complete = status == "finished" && checked == task.count
+          finish("Verified \(liked) new likes in \(checked) of \(task.count) posts." + (complete ? "" : " Stopped. Check Instagram."))
           return
         }
-        let complete = result["status"]?.stringValue == "finished" && checked == task.count
-        finish("Verified \(liked) new likes in \(checked) of \(task.count) posts." + (complete ? "" : " Stopped. Check Instagram."))
+        finish("Stopped. Check Instagram before retrying.")
       } catch { finish("Couldn’t verify the Instagram request. Check Instagram before retrying.") }
     }
   }

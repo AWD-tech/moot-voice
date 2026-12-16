@@ -50,3 +50,33 @@ extension PhonePlanTests {
     XCTAssertEqual(LiveCommand.parse("scroll",current:.instagram),.swipe(.instagram))
   }
 }
+
+extension PhonePlanTests {
+  func testVerifiedIsNotPartOfAnAccountName() {
+    let task = ProfileTask(handle: "unverified", count: 2)
+    XCTAssertFalse(task.matchesHeader("unverified", adjacentBadge: false))
+    XCTAssertFalse(task.matchesHeader("unverified fan, verified", adjacentBadge: true))
+    XCTAssertTrue(task.matchesHeader("@unverified, Verified", adjacentBadge: false))
+    XCTAssertTrue(task.matchesHeader("unverified", adjacentBadge: true))
+  }
+
+  func testProfileBatchOnlyAdvancesWithinOriginalRequest() throws {
+    var cursor = ProfileProgress.start
+    for n in 1...10 {
+      cursor = try XCTUnwrap(cursor.advancing(checked: n, liked: n / 2, limit: 10))
+      XCTAssertNil(cursor.advancing(checked: n, liked: n / 2, limit: 10))
+      XCTAssertNil(cursor.advancing(checked: n + 1, liked: n / 2 + 2, limit: 10))
+      XCTAssertNil(cursor.advancing(checked: n + 1, liked: n / 2 - 1, limit: 10))
+    }
+    XCTAssertNil(cursor.advancing(checked: 11, liked: 6, limit: 10))
+    XCTAssertNil(ProfileProgress.start.advancing(checked: 1, liked: 1, limit: 0))
+  }
+
+  func testScrolledGridMustOverlapWithoutSkippingOrRepeating() {
+    let known = ["a","b","c","d"]
+    XCTAssertEqual(ProfileProgress.offset(known: known, page: ["c","d","e"]), 2)
+    for page in [[],["a","b"],["b","d","e"],["d","e","a"],["e","f"],["d","e","e"]] {
+      XCTAssertNil(ProfileProgress.offset(known: known, page: page))
+    }
+  }
+}
