@@ -43,7 +43,7 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
             await a.current
             await a.start('How many windows do I have open?')
             await a.current
-            self.assertTrue(any(' on this desktop.' in d.get('answer','') for d in events))
+            self.assertTrue(any(' window' in d.get('answer','') for d in events))
         finally:
             target.terminate()
             stdout,_=target.communicate(timeout=3)

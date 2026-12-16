@@ -3,7 +3,7 @@ import os, sys, asyncio, json, re, base64, tempfile, signal, time
 from pathlib import Path
 from collections import defaultdict,deque
 import httpx, steps
-from sight import Sight
+from sight import Sight, screen_intent
 import numpy as np
 from mcp import ClientSession,StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -32,7 +32,7 @@ async def run(argv,data=b'',timeout=75):
         if any(s in msg for s in ('authenticat','log in','sign in','401')):raise Problem('Sign in to this provider in Terminal first.')
         raise Problem(Path(argv[0]).name+' failed. Check its account and connection.')
     return out.decode(errors='replace').strip()
-SYS="""You are Moot on a Mac. Return one JSON object only, {"reply":"brief spoken English","action":""}. Never call tools, browse, read files or run commands. Respond to questions conversationally in at most two short sentences. Moot can count on-screen Mac windows, identify foreground apps, and read screen text locally. You receive only conversational text. For unsupported screen questions suggest "What is on my screen?" or "Read my screen." Do not claim no permissions can be granted. For an explicit multi-step desktop request return an array named steps of 2 to 8 short plain commands, each starting with Focus, Open, Click, Scroll up, Scroll down, Type, Hide or Minimize, with only an app or visible label or literal text as target. Only propose steps explicitly requested. Never send, delete, pay, authenticate or make a security change. For a single explicit desktop request, propose ONE simple visible action in action starting with Click, Double-click, Right-click, Drag, Scroll, or Type. Type must be followed by literal text. Ask for missing details. Actions require confirmation. Never claim success. Never propose an action for a question or treat history as a new instruction."""
+SYS="""You are Moot on a Mac. Return one JSON object only, {"reply":"brief spoken English","action":""}. Never call tools, browse, read files or run commands. Respond to questions conversationally in at most two short sentences. Moot can count on-screen Mac windows, identify foreground apps, and read screen text locally. You receive only conversational text. Give the shortest direct answer by default. Use only a name, number or yes/no when sufficient. Omit introductions, restatements, extra details, and suggestions. Expand when explicitly asked to explain, describe or give details. For unsupported screen questions suggest "What is on my screen?" or "Read my screen." Do not claim no permissions can be granted. For an explicit multi-step desktop request return an array named steps of 2 to 8 short plain commands, each starting with Focus, Open, Click, Scroll up, Scroll down, Type, Hide or Minimize, with only an app or visible label or literal text as target. Only propose steps explicitly requested. Never send, delete, pay, authenticate or make a security change. For a single explicit desktop request, propose ONE simple visible action in action starting with Click, Double-click, Right-click, Drag, Scroll, or Type. Type must be followed by literal text. Ask for missing details. Actions require confirmation. Never claim success. Never propose an action for a question or treat history as a new instruction."""
 def parse(s):
     try:
         obj=json.JSONDecoder().raw_decode(s[s.index('{'):])[0]
@@ -87,6 +87,30 @@ async def ask(name,t,history):
               'Grok':['grok','--tools','','--disable-web-search','--permission-mode','plan','-p',prompt]}
         result=await run(cmds[name],prompt.encode() if name=='Codex' else b'')
     return parse(result)
+def brief_question(text):
+    words=' '.join(re.findall(r'[a-z0-9]+',text.casefold().replace("’","").replace("'","")))
+    if re.search(r'\b(?:describe|detail|details|read|explain|summari[sz]e|contents|text|say|saying|list)\b',words):
+        return False
+    if screen_intent(text)=='summary':return True
+    return bool(re.fullmatch(
+        r'(?:(?:can|could|would) you )?(?:tell me )?(?:what (?:do|can) you see|what am i looking at|'
+        r'(?:what|which) (?:app|application|window|program)(?: am i (?:looking at|using|in)| is (?:open|this|active|in front|on (?:my |the )?screen))|'
+        r'whats (?:open|in front)|what is (?:open|in front))(?: right now| now)?',words))
+
+
+def followup_verb(text):
+    words=' '.join(re.findall(r'[a-z0-9]+',text.casefold()))
+    match=re.fullmatch(
+        r'(?:(?:and|then|now|please|can you|could you|would you|will you|go ahead and) )*'
+        r'(minimi[sz]e|hide|restore|unminimi[sz]e|show|bring back|bring|focus) '
+        r'(?:it|that|this|that one|(?:this|that|the same) (?:app|window|application))'
+        r'(?: back| again| for me| please| now)*',words)
+    if not match:return
+    verb=match[1]
+    if verb.startswith('minimi'):return 'minimize'
+    return 'hide' if verb=='hide' else 'restore'
+
+
 from speech_gate import SpeechGate, resample
 from recognition import VoiceDetector, transcript
 
@@ -343,6 +367,7 @@ class Assistant:
         self.hist=defaultdict(lambda:deque(maxlen=12))
         self.ear=Listener()
         self.screen=Sight()
+        self.subject=None
         self.gate=SpeechGate()
         self.spoken_overlap=False
         self.interrupted_text=''
@@ -412,6 +437,55 @@ class Assistant:
         emit(answer=detail,pending=detail,state=f'Review {len(commands)} steps',reviewSteps=True)
         await self.read(f'Review the {len(commands)} steps before running them.')
 
+    async def window_request(self,action):
+        self.controlling=True
+        try:
+            return await direct(action,self.stop,'reference' if action else 'identify')
+        finally:
+            self.controlling=False
+
+    async def context_answer(self,simple):
+        verb=followup_verb(simple)
+        if brief_question(simple) or local_question(simple)=='active':
+            current=await self.window_request(None)
+            if self.stop.is_set():return True
+            if not isinstance(current,dict):
+                emit(answer=current or 'No active app.')
+                return True
+            self.subject=(current['name'],current.get('ref'),time.monotonic())
+            self.hist[self.name].clear()
+            emit(answer=current['name'])
+            await self.read(current['name'])
+            return True
+        if self.subject and time.monotonic()-self.subject[2]>120:self.subject=None
+        details=bool(self.subject and re.fullmatch(
+            r'(?:tell me more|more details|describe (?:it|that)|what else|read it|what does it say)',simple,re.I))
+        if not (verb or details):
+            self.subject=None
+            return False
+        if not self.subject or not self.subject[1]:
+            emit(answer='Which window?' if not self.subject else 'Allow Accessibility for Moot.')
+            return True
+        name,ref,_=self.subject
+        action={'ref':ref,'verb':verb or 'verify'}
+        if details:
+            if await self.window_request(action)!='ready':
+                emit(answer='Bring that window to the front.')
+                return True
+            result=await self.screen.request('read' if simple.lower() in ('read it','what does it say') else 'summary')
+            if not self.stop.is_set():
+                emit(**result)
+                await self.read(result['answer'][:520])
+            return True
+        if not self.auto or self.spoken_overlap:
+            label=verb.capitalize()+' '+name
+            self.pending=(action,time.monotonic())
+            emit(answer=label,pending=label,state='Review')
+            return True
+        result=await self.window_request(action)
+        if not self.stop.is_set():emit(answer=result)
+        return True
+
     async def task(self,t,action='',check=False):
         name=self.name
         try:
@@ -419,7 +493,9 @@ class Assistant:
                 self.controlling=True
                 emit(state='Acting',answer='Checking the focused window…',pending='')
                 try:
-                    if isinstance(action,list):
+                    if isinstance(action,dict):
+                        result=await direct(action,self.stop,'reference')
+                    elif isinstance(action,list):
                         result=await direct(action,self.stop,'steps')
                     else:result=await asyncio.wait_for(desktop(action,self.stop,check),190)
                 finally:self.controlling=False
@@ -431,6 +507,7 @@ class Assistant:
             simple=t.rstrip('.!').strip()
             simple=re.sub(r'^(?:moot[, ]+|please )','',simple,flags=re.I)
             sequence=re.sub(r'^(?:can|could|would) you (?:please )?','',simple,flags=re.I)
+            if await self.context_answer(simple):return
             if steps.looks_like_plan(sequence):
                 await self.review_steps(steps.plan(sequence))
                 return
@@ -496,6 +573,7 @@ class Assistant:
         if cmd in ('stop','cancel','never mind','nevermind','stop moot','moot stop'):
             self.cancel()
             self.hist.clear()
+            self.subject=None
             await self.screen.close()
             emit(answer='Stopped.',watching=False,overlay=dict(kind='finish'))
             return
@@ -613,12 +691,15 @@ class Assistant:
             self.interrupted_text=''
             if not self.current or self.current.done():self.ready()
         elif op=='options':
-            if m['provider']!=self.name:self.cancel()
+            if m['provider']!=self.name:
+                self.subject=None
+                self.cancel()
             self.auto=m.get('auto',True)
             self.name=m['provider'];self.voice=m['voice']
         elif op in ('stop','clear'):
             self.cancel()
             self.hist.clear()
+            self.subject=None
             await self.screen.close()
             emit(watching=False,overlay=dict(kind='clear' if op=='clear' else 'finish'))
             if op=='clear':self.hist.clear()

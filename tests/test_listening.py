@@ -27,13 +27,14 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(emit.call_args.kwargs['heard'],'What is on my screen?')
 
     async def test_screen_prompt_is_local(self):
-        with patch.object(engine,'ask',new_callable=AsyncMock) as ask, patch.object(engine,'direct',new_callable=AsyncMock) as desktop, patch.object(self.a.screen,'request',new_callable=AsyncMock,return_value={'answer':'window'}) as capture:
+        with patch.object(engine,'ask',new_callable=AsyncMock) as ask, patch.object(engine,'direct',new_callable=AsyncMock,return_value={'name':'Notes','ref':'notes'}) as desktop, patch.object(self.a.screen,'request',new_callable=AsyncMock,return_value={'answer':'window'}) as capture:
             with patch.object(engine,'emit'):
                 await self.a.start("What's currently shown on screen?")
                 await self.a.current
             ask.assert_not_awaited()
-            desktop.assert_not_awaited()
-            capture.assert_awaited_once_with('summary')
+            desktop.assert_awaited_once()
+            self.assertEqual(desktop.await_args.args[-1], "identify")
+            capture.assert_not_awaited()
 
     async def test_old_reply_does_not_become_next_prompt(self):
         with patch.object(engine,'ask',new_callable=AsyncMock,return_value=('ok','')) as ask, patch.object(engine,'emit'):

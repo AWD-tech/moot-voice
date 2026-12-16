@@ -160,14 +160,69 @@ def desktop_answer(query):
         total=len(names)
         noun='window' if total==1 else 'windows'
         line=f'{total} app {noun} on this desktop.'
-        if query=='count':return line+' Minimized windows and other Spaces are excluded.'
+        if query=='count':return f'{total} {noun}.'
         if query=='apps':line=f'{len(counts)} apps with windows on this desktop.'
         titles=[name+(' ×'+str(num) if num>1 else '') for name,num in counts.items()]
         return line+(' '+', '.join(titles)+'.' if titles else '')
 
+class WindowReference:
+    """One short-lived AX reference, independent of the multi-step review target."""
+    def __init__(self):
+        self.saved=None
+
+    def identify(self):
+        import uuid
+        self.saved=None
+        pid=front()
+        owner=kit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if not owner or pid==os.getppid():return {'name':'Desktop','ref':None}
+        name=str(owner.localizedName() or 'Desktop')
+        if not ready(False):return {'name':name,'ref':None}
+        app=ax.AXUIElementCreateApplication(pid)
+        ax.AXUIElementSetMessagingTimeout(app,.15)
+        window=attr(app,'FocusedWindow') or attr(app,'MainWindow')
+        if not window or front()!=pid:return {'name':name,'ref':None}
+        token=uuid.uuid4().hex
+        self.saved=(token,time.monotonic(),owner,window)
+        return {'name':name,'ref':token}
+
+    def act(self,action,stop):
+        missing='That window is no longer available.'
+        if not self.saved or not isinstance(action,dict):return missing
+        token,stamp,owner,window=self.saved
+        if token!=action.get('ref') or time.monotonic()-stamp>120 or owner.isTerminated():return missing
+        if not ready(False):return 'Allow Accessibility for Moot.'
+        app=ax.AXUIElementCreateApplication(owner.processIdentifier())
+        ax.AXUIElementSetMessagingTimeout(app,.2)
+        if not any(w==window for w in attr(app,'Windows') or []):return missing
+        if stop.is_set():return 'Stopped.'
+        verb=action.get('verb')
+        if verb=='verify':
+            return 'ready' if front()==owner.processIdentifier() and (attr(app,'FocusedWindow') or attr(app,'MainWindow'))==window else missing
+        if verb=='hide':return 'Hidden.' if owner.hide() else 'I couldn’t hide that app.'
+        if verb not in ('minimize','restore'):return 'Unsupported action.'
+        minimized=verb=='minimize'
+        if attr(window,'Minimized')!=minimized:
+            if ax.AXUIElementSetAttributeValue(window,'AXMinimized',minimized):
+                return 'I couldn’t change that window.'
+            for _ in range(12):
+                if stop.is_set():return 'Stopped.'
+                if attr(window,'Minimized')==minimized:break
+                time.sleep(.035)
+            else:return 'I couldn’t verify the change.'
+        if minimized:return 'Minimized.'
+        if not owner.activateWithOptions_(kit.NSApplicationActivateIgnoringOtherApps):return 'I couldn’t focus it.'
+        ax.AXUIElementPerformAction(window,'AXRaise')
+        return 'Restored.'
+
+
+window_reference=WindowReference()
+
 previous_target=None
 
 def perform(action,stop,check=False,visual=False):
+    if check=='identify':return window_reference.identify()
+    if check=='reference':return window_reference.act(action,stop)
     if isinstance(check,str) and check.startswith("local/"):return desktop_answer(check[6:])
     with objc.autorelease_pool():
         if not ready(check is True):

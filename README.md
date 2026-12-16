@@ -34,11 +34,15 @@ Open a window with a visible Search field. Tap the microphone or press **Control
 
 | Say | Expected behavior |
 | --- | --- |
-| “What’s currently shown on screen?” | Summarize visible text in the front window. |
+| “What’s currently shown on screen?” | Name the front app. Say “Tell me more” for details. |
+| “Can you minimize it?” | Minimize the window just identified. “Bring it back” restores it. |
+| “What PDF is open?” | Name the open PDF. Bring it to the front in Preview and say “Read the PDF” to hear the text. |
 | “Watch my screen” | Follow changes locally. Switch windows, then ask “What changed?” |
 | “Circle Search” | Draw around a matching label. Say “Clear marks” to erase it. |
 | “Open Calculator, then minimize it” | Show a plan. Check the two steps and choose **Confirm**. |
 | “Stop” | Interrupt a reply and stop watching. Tap the mic again to mute it. |
+
+Moot retains a local reference to the window it named for up to two minutes. A new topic or Stop clears it.
 
 Use **Quick actions → Draw** for freehand marks. Press **Escape** to finish. Click the eye to stop watching without turning off the microphone.
 
