@@ -48,7 +48,13 @@ struct PairingSession {
     private(set) var peerApproved = false
     var paired: Bool { approved && peerApproved }
 
-    init(_ side: Side) { self.side = side }
+    private let savedKey: Data?
+    private var derivedKey: Data?
+    var reconnectKey: Data? { paired ? savedKey ?? derivedKey : nil }
+    init(_ side: Side, savedKey: Data? = nil) {
+        self.side = side
+        self.savedKey = savedKey
+    }
 
     // Both sides commit before either public key is revealed. This prevents
     // choosing a new public key after observing the other peer's key.
@@ -76,10 +82,19 @@ struct PairingSession {
                 throw Failure.invalid
             }
             let transcript = side == .phone ? own + packet : packet + own
+            // A saved pairing authenticates the new ephemeral exchange. A
+            // different peer cannot open the encrypted approval in either direction.
+            var salt = transcript
+            if let savedKey {
+                guard savedKey.count == 32 else { throw Failure.invalid }
+                salt = Data(HMAC<SHA256>.authenticationCode(for: Data("moot-resume-v1".utf8) + transcript,
+                                                          using: SymmetricKey(data: savedKey)))
+            }
             func derive(_ purpose: String) -> SymmetricKey {
-                secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: transcript,
+                secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: salt,
                     sharedInfo: Data("moot-pair-v1/\(purpose)".utf8), outputByteCount: 32)
             }
+            derivedKey = derive("resume").withUnsafeBytes { Data($0) }
             self.inbound = derive(side.other.rawValue)
             outbound = derive(side.rawValue)
             let number = derive("compare").withUnsafeBytes {

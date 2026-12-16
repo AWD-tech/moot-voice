@@ -52,6 +52,28 @@ struct PairingTests {
         }
     }
 
+    static func testResume() throws {
+        var first = Peers()
+        try check(first.phone.reconnectKey == nil, "No key before confirmation")
+        try first.pair()
+        guard let key = first.phone.reconnectKey, key.count == 32, first.mac.reconnectKey == key
+          else { throw TestError.failed("Shared trust after confirmation") }
+        var next = Peers(phone: Session(.phone, savedKey: key), mac: Session(.mac, savedKey: key))
+        try next.pair()
+        try check(next.mac.reconnectKey == key, "Reconnect keeps trust")
+        let old = try first.phone.send(.frontmost)
+        try reject({ _ = try next.mac.accept(old) }, "Stale session replay")
+        var wrong = Session(.phone, savedKey: Data(repeating: 0, count: 32))
+        var mac = Session(.mac, savedKey: key)
+        guard case .reveal(let pk) = try wrong.accept(mac.hello),
+              case .reveal(let mk) = try mac.accept(wrong.hello) else { throw TestError.failed("Exchange") }
+        _ = try wrong.accept(mk)
+        _ = try mac.accept(pk)
+        let packet = try wrong.approve()
+        try reject({ _ = try mac.accept(packet) }, "Reject a different device")
+        try check(!mac.paired, "Changed identity stayed unpaired")
+    }
+
     static func testPairing() throws {
         var before = Peers()
         try reject({ _ = try before.phone.approve() }, "Premature approval")
@@ -196,10 +218,11 @@ struct PairingTests {
 
     static func main() throws {
         try testPairing()
+        try testResume()
         try testEncryptionAndOrdering()
         try testRequests()
         try testFrames()
         try testTailscalePolicy()
-        print("Passed 5 offline suites covering pairing, encryption, requests, framing and Tailscale policy.")
+        print("Passed 6 offline suites covering pairing, encryption, requests, framing and Tailscale policy.")
     }
 }

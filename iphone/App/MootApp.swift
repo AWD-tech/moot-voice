@@ -14,6 +14,7 @@ import SwiftUI
 #endif
 
 struct Root: View {
+  @StateObject private var peerLink = MacPairingLink()
   @ObservedObject var model: Assistant
   @Environment(\.scenePhase) private var scene
   @State private var chosen: PhotosPickerItem?
@@ -48,7 +49,7 @@ struct Root: View {
       }.tabItem { Label("Talk", systemImage: "waveform") }.tag(0)
       NavigationStack { WorkList(model: model) }
         .tabItem { Label("Work", systemImage: "checklist") }.tag(1)
-      NavigationStack { MacPairingView().navigationTitle("Pair a Mac") }
+      NavigationStack { MacPairingView(link: peerLink).navigationTitle("Pair a Mac") }
         .tabItem { Label("Mac", systemImage: "laptopcomputer") }.tag(2)
       Group {
         if model.supervised {
@@ -80,17 +81,20 @@ struct Root: View {
     }
     .onChange(of: scene) { _, value in
       if value == .active {
+        peerLink.resume()
         model.foreground()
         shortcut()
       }
       if value == .inactive { model.calculator.pauseChecks() }
       if value == .background {
+        peerLink.pause()
         ShortcutInbox.clear()
         model.background()
       }
       if value != .active && model.offer != nil { model.cancel() }
     }
     .onAppear {
+      if scene == .active { peerLink.resume() }
       if model.supervised { model.selected = 3 }
       else if scene == .active { model.calculator.becameActive() }
       shortcut()

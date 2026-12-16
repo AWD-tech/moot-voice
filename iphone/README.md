@@ -122,7 +122,7 @@ Say **“Open iMessage, respond to Alex with I’m on my way and send.”** Allo
 
 In **Phone**, choose **Start watching**, perform supported steps in Moot, then stop and review before saving. Replay one step at a time. Approvals still apply. Moot cannot observe arbitrary taps in other apps. You can select a short screen recording for local text recognition and review suggested steps. Video, contact information and message bodies are excluded from saved steps.
 
-The Mac tab remembers the last paired Tailscale address on this device. A new session needs the current port and matching codes. The [optional Mac peer](MacPeer/README.md) supports a private Tailscale address for the Mac connection. App Control still uses the helper on the iPhone. The Mac must start that helper again if it stops. For development, pass `--pair-tailscale MAC_IP` to the companion and `--pair-tailscale MAC_IP PORT` to the debug iPhone app. Compare and approve the codes on both devices.
+The Mac tab supports a saved, Mac-initiated Tailscale connection using the [development setup](MacPeer/README.md#remember-a-tailscale-pairing). The manual phone-initiated mode remembers the Mac address and needs a new port and code check for each new connection. The [optional Mac peer](MacPeer/README.md) supports a private Tailscale address for the Mac connection. App Control still uses the helper on the iPhone. The Mac must start that helper again if it stops. For development, pass `--pair-tailscale MAC_IP` to the companion and `--pair-tailscale MAC_IP PORT` to the debug iPhone app. Compare and approve the codes on both devices.
 
 ## Translate and change languages by voice
 

@@ -333,7 +333,7 @@ import SwiftUI
     sheet = pending
   }
   #if DEBUG && os(iOS)
-  @Published var selected = ProcessInfo.processInfo.arguments.contains("--pair-tailscale") ? 2 : 0
+  @Published var selected = ProcessInfo.processInfo.arguments.contains(where: { ["--pair-tailscale","--pair-from-mac"].contains($0) }) ? 2 : 0
   #else
   @Published var selected = 0
   #endif

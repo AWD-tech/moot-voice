@@ -6,7 +6,7 @@ import AppKit
 /// Embed directly in an iOS NavigationStack or the standalone Mac window.
 struct MacPairingView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var link = MacPairingLink()
+    @ObservedObject var link: MacPairingLink
     @State private var draft = ""
     @AppStorage("lastTailnetPeer") private var savedPeer = ""
     @State private var tailscale = false
@@ -33,6 +33,7 @@ struct MacPairingView: View {
                 }
                 switch link.phase {
                 case .idle:
+                    if link.remembered { ProgressView("Reconnecting…") } else {
                     Picker("Connection", selection: $tailscale) {
                         Text("Local network").tag(false)
                         Text("Tailscale").tag(true)
@@ -66,6 +67,7 @@ struct MacPairingView: View {
                             .buttonStyle(.borderedProminent)
                         #endif
                     }
+                    }
                 case .looking:
                     #if os(iOS)
                     ForEach(link.nearby) { mac in
@@ -89,7 +91,7 @@ struct MacPairingView: View {
                 sessionTools
             } else {
                 Section("What pairing allows") {
-                    Text("For ten minutes, this iPhone can ask for the name of the frontmost Mac app and add notes to this window. Disconnecting clears the notes.")
+                    Text("Until disconnected, this iPhone can ask for the name of the frontmost Mac app and add notes to this window. Disconnecting clears the notes.")
                     if case .compare = link.phase {
                         Text("If the codes differ or you didn’t start this, cancel.")
                         if !link.approved {
@@ -100,11 +102,11 @@ struct MacPairingView: View {
                 }
             }
 
-            if link.phase != .idle {
+            if link.remembered || link.phase != .idle {
                 Section {
-                    Button(link.phase == .paired ? "Disconnect" : "Cancel pairing", role: .destructive) {
+                    Button(link.remembered ? "Disconnect and forget" : (link.phase == .paired ? "Disconnect" : "Cancel pairing"), role: .destructive) {
                         draft = ""
-                        link.stop()
+                        if link.remembered { link.forget() } else { link.stop() }
                     }
                 }
             }
@@ -112,8 +114,18 @@ struct MacPairingView: View {
         .formStyle(.grouped)
         .navigationTitle("Mac companion")
         .onAppear {
+            if link.remembered { link.resume(); return }
             #if os(macOS) || DEBUG
             let args = ProcessInfo.processInfo.arguments
+            if !usedLaunchAddress, let i = args.firstIndex(of: "--pair-from-mac"), args.indices.contains(i + 3),
+               let phone = TailnetAddress(args[i + 1]), let mac = TailnetAddress(args[i + 2]),
+               let number = TailnetAddress.port(args[i + 3]) {
+                usedLaunchAddress = true
+                tailscale = true
+                address = mac.text
+                link.connectFromMac(phone: phone, mac: mac, port: number)
+                return
+            }
             if !usedLaunchAddress, let i = args.firstIndex(of: "--pair-tailscale"),
                args.indices.contains(i + 1), let target = TailnetAddress(args[i + 1]) {
                 usedLaunchAddress = true
@@ -138,26 +150,16 @@ struct MacPairingView: View {
             if link.phase == .idle { address = value ? savedPeer : ""; port = ""; link.stop("") }
         }
         .onDisappear {
-            address = ""
-            port = ""
-            tailscale = false
             draft = ""
-            link.stop("")
+            if !link.remembered { link.stop("") }
         }
         #if os(macOS)
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
-            if link.phase != .idle { link.stop() }
-        }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in
-            if link.phase != .idle { link.stop() }
-        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in link.pause() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in link.pause() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in link.resume() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidBecomeActiveNotification)) { _ in link.resume() }
         #else
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
-                draft = ""
-                link.stop()
-            }
-        }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { draft = "" } }
         .onChange(of: link.savedNotes) { _, _ in draft = "" }
         #endif
         .onChange(of: link.phase) { _, phase in

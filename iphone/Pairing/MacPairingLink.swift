@@ -1,4 +1,5 @@
 import Combine
+import Security
 import Darwin
 import Foundation
 import Network
@@ -33,6 +34,44 @@ final class MacPairingLink: ObservableObject {
     @Published private(set) var pad = Scratchpad()
     @Published private(set) var tailnetDestination: String?
 
+    @Published private(set) var remembered = TrustedPair.load() != nil
+    private var route: (phone: String, mac: String, port: UInt16)?
+    private var trusted: TrustedPair?
+    private var retry: Task<Void, Never>?
+    private var paused = false
+    private var retryDelay = 1
+
+    func resume() {
+        paused = false
+        guard phase == .idle, let saved = TrustedPair.load(),
+              let phone = TailnetAddress(saved.phone), let mac = TailnetAddress(saved.mac),
+              let port = NWEndpoint.Port(rawValue: saved.port) else { return }
+        remembered = true
+        connectFromMac(phone: phone, mac: mac, port: port)
+    }
+    func pause() {
+        paused = true
+        retry?.cancel()
+        stop("Waiting for both devices.")
+    }
+    func forget() {
+        retry?.cancel()
+        trusted = nil
+        remembered = !TrustedPair.remove()
+        stop(remembered ? "Unlock and try forgetting this pairing again." : "Disconnected and pairing forgotten.")
+    }
+    private func reconnect() {
+        guard remembered, !paused, trusted != nil else { return }
+        retry?.cancel()
+        let delay = retryDelay
+        retryDelay = min(16, delay * 2)
+        status = "Waiting for the paired device. Retrying automatically."
+        retry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, !self.paused, self.remembered, !Task.isCancelled else { return }
+            self.resume()
+        }
+    }
     private var listener: NWListener?
     private var browser: NWBrowser?
     private var connection: NWConnection?
@@ -69,7 +108,8 @@ final class MacPairingLink: ObservableObject {
     }
 
     func start(tailscale: Bool = false, address: String = "", port: String = "") {
-        guard phase == .idle else { return }
+        guard phase == .idle, !remembered else { return }
+        route = nil
         #if os(macOS)
         var target: TailnetAddress?
         #endif
@@ -195,8 +235,54 @@ final class MacPairingLink: ObservableObject {
     }
     #endif
 
+    // A phone can also listen for the Mac. Keep the same roles and key exchange.
+    func connectFromMac(phone: TailnetAddress, mac: TailnetAddress, port: NWEndpoint.Port) {
+        guard phase == .idle, phone.text != mac.text, port != .any else { return }
+        retry?.cancel()
+        trusted = TrustedPair.load()
+        if let saved = trusted, saved.phone != phone.text || saved.mac != mac.text || saved.port != port.rawValue {
+            status = "Forget the existing pairing before changing devices."
+            return
+        }
+        guard !remembered || trusted != nil else { status = "Unlock to reconnect."; return }
+        route = (phone.text, mac.text, port.rawValue)
+        tailnetDestination = phone.text + ":" + String(port.rawValue)
+        #if os(macOS)
+        guard Self.tunnelAddresses().contains(mac) else { stop("Check the Mac’s Tailscale address."); return }
+        let params = TailnetAddress.parameters(tailscale: true)
+        params.requiredLocalEndpoint = mac.endpoint(.any)
+        connect(NWConnection(to: phone.endpoint(port), using: params), as: .mac,
+                target: phone, port: port, initiatingMac: mac)
+        #else
+        do {
+            let params = TailnetAddress.parameters(tailscale: true)
+            params.requiredLocalEndpoint = phone.endpoint(port)
+            let server = try NWListener(using: params)
+            listener = server
+            phase = .looking
+            expire(after: 120)
+            status = "Waiting for the Mac over Tailscale…"
+            server.newConnectionHandler = { [weak self, weak server] peer in
+                MainActor.assumeIsolated {
+                    guard let self, let server, self.listener === server, self.phase == .looking,
+                          case .hostPort(.ipv4(let ip), _) = peer.endpoint, ip.rawValue == mac.ip.rawValue
+                    else { peer.cancel(); return }
+                    self.connect(peer, as: .phone, target: phone, port: port, initiatingMac: mac)
+                }
+            }
+            server.stateUpdateHandler = { [weak self, weak server] state in
+                MainActor.assumeIsolated {
+                    guard let self, let server, self.listener === server else { return }
+                    if case .failed(let error) = state { self.stop(error.localizedDescription) }
+                }
+            }
+            server.start(queue: .main)
+        } catch { stop("Couldn’t listen on the iPhone’s Tailscale address.") }
+        #endif
+    }
+
     private func connect(_ peer: NWConnection, as side: PairingSession.Side,
-                         target: TailnetAddress? = nil, port: NWEndpoint.Port = .any) {
+                         target: TailnetAddress? = nil, port: NWEndpoint.Port = .any, initiatingMac: TailnetAddress? = nil) {
         endDiscovery()
         phase = .connecting
         status = "Connecting…"
@@ -206,6 +292,13 @@ final class MacPairingLink: ObservableObject {
             guard let target else { return true }
             let local = path?.localEndpoint
             let remote = path?.remoteEndpoint
+            if let initiatingMac {
+                let mac = side == .mac ? local : remote
+                let phone = side == .phone ? local : remote
+                guard case .hostPort(.ipv4(let host), let sourcePort) = mac, sourcePort != .any,
+                      case .hostPort(.ipv4(let ip), let destination) = phone else { return false }
+                return host.rawValue == initiatingMac.ip.rawValue && ip.rawValue == target.ip.rawValue && destination == port
+            }
             return target.matches(mac: side == .mac ? local : remote,
                                   phone: side == .phone ? local : remote, port: port)
         }
@@ -228,7 +321,7 @@ final class MacPairingLink: ObservableObject {
                         return
                     }
                     if target != nil { self.status = "Connected. Exchanging pairing keys…" }
-                    let session = PairingSession(side)
+                    let session = PairingSession(side, savedKey: self.trusted?.key)
                     self.session = session
                     self.transmit(session.hello)
                     self.receive(peer)
@@ -292,6 +385,14 @@ final class MacPairingLink: ObservableObject {
         case .reveal(let key):
             transmit(key)
         case .compare(let code):
+            if trusted != nil {
+                // Both sides must prove the saved key on this fresh connection.
+                guard let proof = try session?.approve() else { throw PairingSession.Failure.invalid }
+                approved = true
+                status = "Verifying saved pairing…"
+                transmit(proof)
+                return
+            }
             phase = .compare(code)
             status = "Check that both screens show exactly the same code."
             expire(after: 90)
@@ -341,8 +442,14 @@ final class MacPairingLink: ObservableObject {
     private func finishIfReady() {
         guard session?.paired == true else { return }
         phase = .paired
-        status = "Connected for up to ten minutes."
-        expire(after: 600)
+        timeout?.cancel()
+        timeout = nil
+        retryDelay = 1
+        if let route, trusted == nil, let key = session?.reconnectKey {
+            let pair = TrustedPair(phone: route.phone, mac: route.mac, port: route.port, key: key)
+            if pair.save() { trusted = pair; remembered = true }
+        }
+        status = remembered ? "Connected. Reconnects automatically." : "Connected until disconnected."
     }
 
     #if os(iOS)
@@ -415,5 +522,78 @@ final class MacPairingLink: ObservableObject {
         tailnetDestination = nil
         phase = .idle
         status = message
+        reconnect()
+    }
+}
+
+/// One explicitly confirmed pair. Persist no notes, commands or traffic keys.
+private struct TrustedPair: Codable {
+    let phone: String
+    let mac: String
+    let port: UInt16
+    let key: Data
+
+    #if os(iOS)
+    private static let item: [String:Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "org.mootvoice.peer.v1",
+        kSecAttrAccount as String: "companion",
+        kSecAttrSynchronizable as String: false
+    ]
+    #else
+    // The locally signed Mac companion uses its private sandbox, leaving
+    // the user's login keychain untouched across local development builds.
+    private static var file: URL { URL.applicationSupportDirectory.appendingPathComponent("MootPeer-v1") }
+    #endif
+    static func load() -> Self? {
+        #if os(iOS)
+        var query = item
+        query[kSecReturnData as String] = true
+        var data: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &data) == errSecSuccess,
+              let bytes = data as? Data else { return nil }
+        #else
+        guard let bytes = try? Data(contentsOf: file) else { return nil }
+        #endif
+        guard let pair = try? JSONDecoder().decode(Self.self, from: bytes),
+              pair.key.count == 32, pair.port != 0, pair.phone != pair.mac,
+              TailnetAddress(pair.phone) != nil, TailnetAddress(pair.mac) != nil else { return nil }
+        return pair
+    }
+    func save() -> Bool {
+        guard let bytes = try? JSONEncoder().encode(self) else { return false }
+        #if os(iOS)
+        let attributes: [String:Any] = [
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecValueData as String: bytes
+        ]
+        let status = SecItemUpdate(Self.item as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            return SecItemAdd(Self.item.merging(attributes) { _, value in value } as CFDictionary, nil) == errSecSuccess
+        }
+        return status == errSecSuccess
+        #else
+        do {
+            let parent = Self.file.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true,
+                                                     attributes: [.posixPermissions: 0o700])
+            var target = Self.file
+            try bytes.write(to: target, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+            var flags = URLResourceValues()
+            flags.isExcludedFromBackup = true
+            try target.setResourceValues(flags)
+            return true
+        } catch { _ = Self.remove(); return false }
+        #endif
+    }
+    static func remove() -> Bool {
+        #if os(iOS)
+        let result = SecItemDelete(item as CFDictionary)
+        return result == errSecSuccess || result == errSecItemNotFound
+        #else
+        guard FileManager.default.fileExists(atPath: file.path) else { return true }
+        do { try FileManager.default.removeItem(at: file); return true } catch { return false }
+        #endif
     }
 }

@@ -11,7 +11,7 @@ bash iphone/MacPeer/build.sh
 xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios18.0 -typecheck iphone/Pairing/*.swift
 ```
 
-The build script runs five offline suites, compiles a sandboxed app for the current Mac, signs it locally and verifies the signature. Find the result at `iphone/MacPeer/.build/Moot Mac Peer.app`. This development build has no distribution signature or notarization. A rebuild may trigger a fresh local network permission prompt.
+The build script runs six offline suites, compiles a sandboxed app for the current Mac, signs it locally and verifies the signature. Find the result at `iphone/MacPeer/.build/Moot Mac Peer.app`. This development build has no distribution signature or notarization. A rebuild may trigger a fresh local network permission prompt.
 
 The offline executable exercises the real pairing protocol, message encryption, note storage and frame limits. It also checks Tailscale addresses, ports and transport policies. It substitutes a fixed app name for the Mac lookup. It never starts a GUI or a listener. Discovery, permission prompts and phone-to-Mac communication need a separate device trial.
 
@@ -28,6 +28,12 @@ This is the default. Discovery and local connections exclude cellular.
 7. Disconnect on either device. Confirm the notes disappear and a new connection requires approval again.
 
 The scratchpad holds 12 single-line notes of up to 240 characters each. Notes live in this window for the session. Save anything important elsewhere before disconnecting. The phone does not retry an unanswered request.
+
+## Remember a Tailscale pairing
+
+For a development install, pass `--pair-from-mac PHONE_IP MAC_IP PORT` to both apps. Open the phone app first. Use the two devices’ Tailscale IPv4 addresses and an unused high TCP port. The Mac initiates the connection to the phone. Compare and confirm the codes on both screens once. Both apps store a separate reconnect key after confirmation. The iPhone uses its device-only Keychain. The Mac uses a private file inside the companion sandbox. Each reconnection negotiates fresh traffic keys and verifies the saved secret. Commands and notes are never replayed.
+
+Open both apps to reconnect after a restart. iOS may suspend connections while the phone is locked or another app is active. Use **Disconnect and forget** on both devices before replacing the pairing or changing addresses. The companion can exchange a frontmost app name and temporary notes. Phone controls run separately on the iPhone.
 
 ## Optional Tailscale connection
 
@@ -58,7 +64,7 @@ The Mac target also includes `MootMacPeer.swift`, `Info.plist` and the sandbox e
 ## Session limits and review
 
 - Pairing starts after a button press. In local mode, the Mac advertises a randomly named Bonjour service and accepts one [local-link connection](https://developer.apple.com/documentation/network/nwparameters/acceptlocalonly). Listening and browsing end when a peer connects. No external server or stored pairing credential is used.
-- Discovery or waiting for a direct connection expires after two minutes. Connection setup has 20 seconds and the code check has 90 seconds. An approved session lasts up to ten minutes. Leaving the pairing view, backgrounding the phone app, Mac sleep or user switching ends it. Unanswered requests end the session after 15 seconds.
+- Discovery or waiting for a direct connection expires after two minutes. Connection setup has 20 seconds and the code check has 90 seconds. There is no expiry timer after approval. Closing the connection clears the scratchpad. A saved pairing can reconnect after sleep or a return to the app. Unanswered requests end the session after 15 seconds.
 - The TCP handshake exchanges SHA-256 commitments followed by ephemeral Curve25519 public keys. Both sides derive independent send, receive and comparison keys with HKDF-SHA256. Approvals, requests and responses are encrypted with ChaChaPoly. Each direction authenticates a packet counter. Invalid frames, tampering, replay and unexpected messages close the connection.
 - The comparison code is the identity check. A service name or IP address alone cannot authenticate a Mac. Discovery names and public handshake data are visible on the network. Compare the codes on devices you can see. The pairing design uses [CryptoKit](https://developer.apple.com/documentation/cryptokit) and has not had an independent security audit.
 - A paired phone can request the frontmost app name throughout the session. Pair only with a trusted phone. Messages have a fixed set of operations. Note text is displayed verbatim and cannot run commands or change another app.
