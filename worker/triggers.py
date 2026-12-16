@@ -33,6 +33,7 @@ class Triggers:
             self.emit(triggerState='',cameraStop=self.session)
         self.session=None
         self.camera=self.training=self.listening=False
+        self.deadline=self.after=0
         self.sound.reset()
 
     def status(self):
@@ -138,13 +139,20 @@ class Triggers:
             if not host.pending:self.emit(answer=event[6:][:160])
 
     async def audio(self,host,pcm):
-        if not self.session or self.rule.mode=='motion' or not host.mic:return False
+        # Approval reserves a session before speaking the instructions. Mic
+        # packets continue during synthesis, before listen() starts the timer.
+        if not self.listening or not self.session or self.rule.mode=='motion' or not host.mic:return False
         if self.training and time.monotonic()>self.deadline:
+            snap=self.rule.mode=='snap'
             self.off()
-            self.emit(answer='Calibration timed out. Say “calibrate trigger” to retry.')
+            self.emit(answer=('Snap calibration timed out. Move closer to the mic in a quiet room. '
+                              if snap else 'Calibration timed out. ')+'Say “calibrate trigger” to retry.')
             return False
-        if self.busy(host) or host.gate.echo_present or host.gate.text:
-            # Do not join parts of a sound across an action or a spoken reply.
+        # feed() can commit a calibration example, so exclude speech and
+        # residual speaker or button audio before handing it any samples.
+        if (self.busy(host) or host.ear.voiced or host.ear.discarding
+                or host.gate.echo_present or host.gate.text or host.gate.reference is not None
+                or host.cue_gate.reference is not None or host.cue_gate.previous):
             self.sound.discard_sample()
             return False
         event=self.sound.feed(pcm,16000)

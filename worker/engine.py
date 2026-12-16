@@ -410,6 +410,9 @@ class Assistant:
         self.review_samples=0
         self.interrupted_text=self.last_interim=''
         self.gate.reset()
+        # Playback packets bypass the trigger matcher. Drop a partial impulse
+        # so its tail cannot resume as a training example after the speaker.
+        self.triggers.sound.discard_sample()
         return self.playback_guard.begin(text)
 
     async def detect_spoken_stop(self,samples,generation,epoch):

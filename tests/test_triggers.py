@@ -127,6 +127,56 @@ class TriggerTests(unittest.IsolatedAsyncioTestCase):
             driver.assert_not_awaited()
             self.ask.assert_not_awaited()
 
+    async def test_mic_packets_during_prompt_do_not_expire_or_train_the_session(self):
+        model=self.runtime/'speech.onnx'
+        for rate in (16000,44100,48000):
+            with self.subTest(rate=rate), patch.object(engine,'V',engine.V/str(rate)):
+                self.events.clear()
+                self.host=engine.Assistant()
+                self.host.voice='off'
+                if model.is_file():
+                    self.host.ear.detector=engine.VoiceDetector(model)
+                else:
+                    self.host.ear.detector=Mock()
+                    self.host.ear.detector.update.return_value=0.
+                rules=self.host.triggers
+                await self.host.handle(dict(op='mic',on=True))
+                await self.send('When I snap my fingers, clear marks')
+
+                async def snap(seed):
+                    pcm=sample('snap',seed,rate)
+                    for i in range(0,len(pcm),1024):
+                        data=base64.b64encode(pcm[i:i+1024].astype('<f4'))
+                        await self.host.handle(dict(op='audio',rate=rate,data=data))
+
+                async def synthesize(text,voice,assistant):
+                    # The mic is already streaming before speaker playback begins.
+                    self.assertTrue(assistant.playing)
+                    self.assertFalse(rules.listening)
+                    await snap(9)
+                    self.assertTrue(rules.session)
+                    self.assertFalse(rules.listening)
+
+                self.host.voice='system'
+                with patch.object(engine,'speak',side_effect=synthesize) as prompt:
+                    await self.approve()
+                    prompt.assert_awaited_once()
+                self.host.voice='off'
+                self.assertTrue(rules.listening)
+                self.assertFalse(any('timed out' in e.get('answer','') for e in self.events))
+                rules.after=0
+                for i in range(3):
+                    await snap(i)
+                    self.assertEqual(rules.rule.ready,i==2)
+                def clears():
+                    return sum(e.get('overlay',{}).get('kind')=='clear' for e in self.events)
+                self.assertEqual(clears(),0)
+                rules.after=0
+                await snap(4)
+                await self.host.current
+                self.assertEqual(clears(),1)
+                self.ask.assert_not_awaited()
+
     async def test_calibrate_audio_relaunch_and_mute(self):
         model=self.runtime/'speech.onnx'
         if not model.is_file():self.skipTest('Requires installed speech detector')
