@@ -37,7 +37,7 @@ class Triggers:
 
     def status(self):
         r=self.rule
-        if not r.command:return 'No trigger saved.'
+        if not r.command:return 'No trigger saved. Say “When I snap, minimize Google Chrome” to set one up.'
         state=('paused' if r.mode!='motion' and not self.listening else
                'learning' if self.training else 'active' if self.camera or
                (self.session and r.mode!='motion' and self.sound.profile) else
@@ -61,8 +61,11 @@ class Triggers:
             sensor='camera' if mode=='motion' else 'microphone'
             replace='Replace saved rule. ' if kind=='set' and r.command else ''
             label=f'{replace}Use {sensor} for {trigger} → {command}'
+            if mode=='snap':
+                label=f'{replace}Snap → {command}. Say confirm to '+(
+                    'learn your snap' if kind=='calibrate' or not r.profile else 'enable')
             host.publish_review(Review(kind,value),label)
-            await host.read(label+'. Say confirm or cancel.')
+            await host.read(label+(' or cancel.' if mode=='snap' else '. Say confirm or cancel.'))
         return True
 
     async def activate(self,host,review):
@@ -85,7 +88,12 @@ class Triggers:
         self.sound=SnapDetector(r.profile)
         if not host.mic:
             await host.tell('Rule saved. Turn on the mic to start.')
-        else:self.listen()
+        else:
+            if self.training and r.mode=='snap':
+                session=self.session
+                await host.read('After I finish, snap three times, one second apart. The fourth snap runs the action.')
+                if not host.mic or self.session!=session:return
+            self.listen()
 
     def listen(self):
         if not self.session or self.rule.mode=='motion':return
@@ -94,7 +102,9 @@ class Triggers:
         if self.training:
             self.sound.calibrate(custom=self.rule.mode=='sound')
             self.deadline=self.after+45
-            self.emit(triggerState='Learning',answer=f'Repeat the {self.rule.trigger} three times, one second apart.')
+            self.emit(triggerState='Learning',answer=(
+                'Snap 3 times, one second apart. The next snap runs the action.'
+                if self.rule.mode=='snap' else f'Repeat the {self.rule.trigger} three times, one second apart.'))
         else:self.emit(triggerState=self.rule.trigger,answer=self.status())
 
     def busy(self,host):

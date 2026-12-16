@@ -14,8 +14,25 @@ _ACTIONS={
     'identify the focused app':r'(?:identify|name|tell me|say|read)(?: the)? (?:(?:focused|active|current|frontmost) app(?:lication)?(?: name)?|what app (?:is active|is focused|i am using))',
     'clear marks':r'(?:erase|clear|remove)(?: the| my)? (?:marks|drawings|annotations)',
 }
+# Keep the stored commands closed. A sound must never introduce arbitrary
+# text into chat or silently substitute the front window for a named app.
+_NAMED = {
+    'Google Chrome':r'(?:google )?chrome(?: (?:web )?browser)?',
+    'Safari':r'safari(?: (?:web )?browser)?',
+    'Firefox':r'(?:mozilla )?firefox(?: (?:web )?browser)?',
+    'Microsoft Edge':r'(?:microsoft )?edge(?: (?:web )?browser)?',
+    'ChatGPT':r'chat ?g ?p ?t',
+    'Codex':r'codex',
+    'Finder':r'finder',
+    'Notes':r'notes',
+    'System Settings':r'system settings',
+}
+for _name,_alias in _NAMED.items():
+    _ACTIONS['minimize '+_name]=(
+        rf'minimi[sz]e (?:(?:the|my) )?(?:open )?(?:{_alias})'
+        r'(?: (?:app|application|window))?(?: on (?:my|this) mac)?')
 _TRIGGERS={
-    'snap':('snap',r'i snap(?: my fingers?)?|you hear (?:a |my )?(?:finger )?snap'),
+    'snap':('snap',r'(?:i|you hear me) snap(?: my fingers?)?|you hear (?:a |my )?(?:finger )?snap'),
     'clap':('sound',r'i clap(?: my hands)?|you hear (?:a |my )?clap'),
     'whistle':('sound',r'i whistle|you hear (?:a |my )?whistle'),
     'sound':('sound',r'(?:i make|you hear) (?:a |this |that |my )?(?:sound|noise)'),
@@ -35,23 +52,36 @@ _CONTROL={
 def parse(text):
     if not isinstance(text,str):return
     phrase=' '.join(text.casefold().replace('’',"'").strip(' .?!').split())
-    phrase=re.sub(r'^(?:please |moot[, ]+|can you |could you )+','',phrase)
+    phrase=re.sub(r'^(?:(?:ok(?:ay)?|(?:hey )?moot|please|can you|could you|would you|i want you to|i need you to)[, ]+)+','',phrase)
     for kind,verb in _CONTROL.items():
         if re.fullmatch(verb+' '+_SUBJECT,phrase):return kind,None
     if re.fullmatch(rf'(?:what is|what[’\']s|show|check|status of) {_SUBJECT}(?: status)?|{_SUBJECT} status|what happens when i snap(?: my fingers?)?',phrase):
         return 'status',None
+    if re.fullmatch(r'(?:i (?:just )?snapped(?: my fingers?)?|why didn\'t (?:you|it) (?:work|do anything) when i snapped)',phrase):
+        return 'status',None
+    if re.match(r'^(?:type|draft|write|say|(?:create|save) (?:a |my )?(?:text )?draft) ',phrase):return
+    # Parse the entire condition before any normal imperative, including
+    # dictation that puts the condition last. Never dispatch the first clause.
+    condition=r'(?:if|when(?:ever)?|every ?time|once|as soon as)'
     for trigger,(mode,pattern) in _TRIGGERS.items():
-        prefix=rf'^when(?:ever)? (?:{pattern})(?:$|[ ,:]+)'
-        hit=re.match(prefix,phrase)
-        if not hit:continue
-        action=re.sub(r'^(?:please |then |do |can you )+','',phrase[hit.end():])
+        prefix=rf'{condition} (?:{pattern})'
+        subject=r'(?:finger )?snap' if trigger=='snap' else trigger
+        lead=re.match(rf'^(?:{prefix}(?:$|[ ,:.]+)|(?:use|set up) (?:a |my )?{subject} to )',phrase)
+        tail=re.search(rf'[ ,]+{prefix}$',phrase) if not lead else None
+        if not lead and not tail:continue
+        action=phrase[lead.end():] if lead else phrase[:tail.start()]
+        action=re.sub(r"^(?:(?:please|then|do|can you|could you|would you|i want you to|i need you to|i'd like you to)[, ]+)+",'',action)
+        action=re.sub(r'(?:,? (?:please|for me))+$','',action)
         if text.isprintable():
             for command,allowed in _ACTIONS.items():
                 if re.fullmatch(allowed,action):
                     return 'set',dict(command=command,mode=mode,trigger=trigger)
         return 'invalid',None
     # Keep unsupported trigger dictation out of chat or action planning.
-    if re.match(r'when(?:ever)? (?:i (?:snap|clap|whistle|wave|nod|make|do)|you (?:hear|see))\b',phrase):
+    if re.match(rf'{condition} (?:i (?:snap|clap|whistle|wave|nod|make|do)|you (?:hear|see))\b',phrase):
+        return 'invalid',None
+    if re.search(
+            rf'\b(?:{condition} (?:i snap|you hear (?:me snap|a (?:finger )?snap))|(?:use|set up) (?:a |my )?(?:finger )?snap)\b',phrase):
         return 'invalid',None
 
 
@@ -154,7 +184,7 @@ class SnapRule:
             profile=self.profile if value['trigger']==self.trigger and self.trigger not in ('sound','motion') else None
             if not self._save(value,True,profile):return error
         elif kind not in ('enable','disable','status','calibrate'):
-            return 'Choose minimize this window, scroll up or down, identify the focused app, or clear marks.'
+            return 'No new rule set. Try “When I snap, minimize Google Chrome” or “When I snap, scroll down”.'
         elif not self.command:return 'No trigger saved.'
         elif kind in ('enable','disable'):
             if not self._save(self._data(),kind=='enable',self.profile):return error

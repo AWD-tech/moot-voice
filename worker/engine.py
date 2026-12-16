@@ -892,6 +892,9 @@ class Assistant:
                 t=value
                 simple=request_text(t)
                 emit(heard=t)
+            # A condition at the end of a spoken rule must never dispatch
+            # its first clause as an immediate app or window command.
+            if await self.triggers.request(self,simple):return
             if feedback:=app_request_feedback(simple):
                 self.memory.clear()
                 self.navigation.clear()
@@ -917,7 +920,6 @@ class Assistant:
                 await self.context_answer(simple,change,retrying=bool(recall))
                 return
             if await self.navigation.handle(self,simple):return
-            if await self.triggers.request(self,simple):return
             if (setting:=settings_pages.parse(simple)):
                 self.drop_control()
                 self.subject=self.receipt=None

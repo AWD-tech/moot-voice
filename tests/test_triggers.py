@@ -5,7 +5,7 @@ import base64
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import AsyncMock,patch
+from unittest.mock import AsyncMock,Mock,patch
 import engine
 import handoff
 from test_snaps import sample
@@ -63,6 +63,69 @@ class TriggerTests(unittest.IsolatedAsyncioTestCase):
         await self.approve()
         self.assertFalse(self.rules.session)
         self.assertTrue(any('speech detector' in e.get('answer','') for e in self.events))
+
+    async def test_named_snap_reviews_and_learns_before_one_verified_minimize(self):
+        # Keep speech detection deterministic while passing real synthetic PCM
+        # through the microphone packet handler and the snap matcher.
+        self.host.ear.detector=Mock()
+        self.host.ear.detector.update.return_value=0.
+        driver=self.enterContext(patch.object(engine,'direct',new_callable=AsyncMock))
+        driver.side_effect=[{'name':'Google Chrome','ref':'chrome-window'},'Minimized.']
+        await self.host.handle(dict(op='mic',on=True))
+        await self.send('Minimize Chrome when I snap my fingers')
+        self.assertTrue(self.host.pending)
+        self.assertTrue(any('minimize Google Chrome' in e.get('pending','') for e in self.events))
+        pending=self.host.pending
+        start=self.enterContext(patch.object(self.host,'start',wraps=self.host.start))
+
+        async def snap(seed):
+            pcm=sample('snap',seed)
+            for i in range(0,len(pcm),640):
+                data=base64.b64encode(pcm[i:i+640].astype('<f4'))
+                await self.host.handle(dict(op='audio',rate=16000,data=data))
+
+        await snap(8)
+        self.assertIs(self.host.pending,pending)
+        self.assertFalse(self.rules.rule.path.exists())
+        self.assertFalse(self.rules.session)
+        start.assert_not_awaited()
+        driver.assert_not_awaited()
+        await self.approve()
+        start.reset_mock()
+        driver.assert_not_awaited()
+        self.assertTrue(self.rules.training)
+        self.assertFalse(self.rules.rule.ready)
+        self.rules.after=0
+        for i in range(3):
+            await snap(i)
+            self.assertEqual(self.rules.rule.ready,i==2)
+            start.assert_not_awaited()
+            driver.assert_not_awaited()
+
+        self.rules.after=0
+        await snap(4)
+        await self.host.current
+        await snap(5)  # A second sound during the cooldown cannot repeat the action.
+        start.assert_awaited_once_with('minimize Google Chrome')
+        self.assertEqual([(c.args[0],c.args[2]) for c in driver.await_args_list],[
+            ({'name':'Google Chrome','verb':'minimize'},'identify'),
+            ({'ref':'chrome-window','verb':'minimize'},'reference'),
+        ])
+        self.assertFalse(self.host.pending)
+        self.assertTrue(any(e.get('answer')=='Minimized.' for e in self.events))
+        self.ask.assert_not_awaited()
+
+    async def test_compound_snap_never_dispatches_or_creates_a_review(self):
+        with patch.object(engine,'direct',new_callable=AsyncMock) as driver:
+            for phrase in ('When I snap, minimize Google Chrome then click Send',
+                           'If I snap, minimize Chrome and open Notes',
+                           'Close Google Chrome when I snap'):
+                await self.send(phrase)
+                self.assertFalse(self.host.pending)
+                self.assertFalse(self.rules.session)
+                self.assertFalse(self.rules.rule.path.exists())
+            driver.assert_not_awaited()
+            self.ask.assert_not_awaited()
 
     async def test_calibrate_audio_relaunch_and_mute(self):
         model=self.runtime/'speech.onnx'

@@ -31,6 +31,42 @@ class RuleTests(unittest.TestCase):
             self.assertEqual(parse('When I snap my fingers '+phrase),('invalid',None))
         self.assertIsNone(parse('Tell me about snapping turtles'))
 
+    def test_named_snap_phrases_have_one_canonical_target(self):
+        rule=dict(command='minimize Google Chrome',mode='snap',trigger='snap')
+        for phrase in (
+            'When I snap my fingers, minimize Google Chrome',
+            'Use a finger snap to minimize Google Chrome',
+            'If I snap, minimize the Chrome browser',
+            'Minimize Chrome when I snap my fingers',
+            'Whenever I snap my fingers, I want you to minimize Google Chrome',
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(parse(phrase),('set',rule))
+        self.rule.apply('set',rule)
+        self.assertFalse(self.rule.ready)
+        self.assertTrue(self.rule.save_profile(self.profile))
+        restored=SnapRule(self.path)
+        self.assertTrue(restored.ready)
+        self.assertEqual(restored.command,rule['command'])
+
+    def test_named_snap_rejects_extra_actions_and_tampered_storage(self):
+        for phrase in (
+            'When I snap my fingers, minimize Google Chrome and open Notes',
+            'If I snap, minimize Chrome then click Send',
+            'Use a finger snap to minimize Chrome and Safari',
+            'Minimize Chrome and send a message when I snap my fingers',
+            'When I snap, close Google Chrome',
+            'When I snap, minimize Google Chrome\nthen click Send',
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(parse(phrase),('invalid',None))
+        self.rule.apply(*parse('when I snap scroll up'))
+        self.assertTrue(self.rule.save_profile(self.profile))
+        saved=json.loads(self.path.read_text())
+        for command in ('minimize Google Chrome and open Notes','close Google Chrome'):
+            self.path.write_text(json.dumps(dict(saved,command=command)))
+            self.assertFalse(SnapRule(self.path).ready)
+
     def test_motion_restarts_disabled_after_pause(self):
         self.rule.apply(*parse('when I nod scroll down'))
         self.assertTrue(self.rule.ready)
