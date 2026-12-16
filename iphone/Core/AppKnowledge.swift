@@ -35,8 +35,9 @@ struct AppKnowledge: Codable, Equatable {
     let s = key(request)
     guard !s.contains("@"), !s.contains("://"), !s.contains("\n"), valid(s) else { return nil }
     let start = #"^(?:(?:please|can you|could you|hey moot) )*(?:open|launch|learn|study|research|use|teach me|teach moot|how (?:do i|to) use|go to|switch to|scroll(?: through)?|help me use) (?:the )?(?:app )?"#
+    let action = s.range(of:#"^(?:(?:please|can you|could you) )?(?:tap|click|find|show|select|play|scroll|navigate|swipe|like|save|how do i|how to) "#,options:.regularExpression)
     let marker = s.range(of:start,options:.regularExpression)
-      ?? s.range(of: #"\b(?:in|on|using|inside) (?:the )?(?:app )?"#, options:[.regularExpression,.backwards])
+      ?? (action == nil ? nil : s.range(of: #"\b(?:in|on|using|inside) (?:the )?(?:app )?"#, options:[.regularExpression,.backwards]))
     guard let marker else { return nil }
     var name = String(s[marker.upperBound...])
     if let cut = name.range(of: #"(?:[,;]| (?:to|then|and|for|please|now|with|from|my|where|how|at|by|without|app|feed|timeline)\b)"#,options:.regularExpression) {

@@ -120,9 +120,13 @@ Say **“Open iMessage, respond to Alex with I’m on my way and send.”** Allo
 
 ## Watch and Learn
 
+- Ask “Research Duolingo” to look up a public app by name. Moot sends the extracted name and storefront country to Apple and reads text in up to three public previews locally. It caches the version and labels and refreshes them on the next lookup after seven days. A configured provider shortcut can review public labels with your approval. Its answer is guidance only.
+- When Moot asks for help, say “Remember that practice starts on the Learn tab.” Ask “Recall Duolingo” later. “Forget about Duolingo” clears the app entry, including preview labels. Unscoped facts go under “general”. Lessons persist in protected local app data without an expiry. Uninstalling or clearing data can remove them. Keep credentials out of lessons.
+- For an existing iOS shortcut, say “When I say practice, run shortcut Daily Practice”. Say “Practice” to review it. A saved description alone does not execute gestures. Recording imports can infer swipes from moving text. They cannot reconstruct arbitrary touches.
+
 In **Phone**, choose **Start watching**, perform supported steps in Moot, then stop and review before saving. Replay one step at a time. Approvals still apply. Moot cannot observe arbitrary taps in other apps. You can select a short screen recording for local text recognition and review suggested steps. Video, contact information and message bodies are excluded from saved steps.
 
-The Mac tab supports a saved, Mac-initiated Tailscale connection using the [development setup](MacPeer/README.md#remember-a-tailscale-pairing). The manual phone-initiated mode remembers the Mac address and needs a new port and code check for each new connection. The [optional Mac peer](MacPeer/README.md) supports a private Tailscale address for the Mac connection. App Control still uses the helper on the iPhone. The Mac must start that helper again if it stops. For development, pass `--pair-tailscale MAC_IP` to the companion and `--pair-tailscale MAC_IP PORT` to the debug iPhone app. Compare and approve the codes on both devices.
+The Mac tab supports a saved, Mac-initiated Tailscale connection using the [development setup](MacPeer/README.md#remember-a-tailscale-pairing). Switching apps leaves a trusted connection open. Device lock, suspension, sleep and network changes can interrupt traffic. Resume Moot on both devices to reconnect. The manual phone-initiated mode remembers the Mac address and needs a new port and code check for each new connection. The [optional Mac peer](MacPeer/README.md) supports a private Tailscale address for the Mac connection. App Control still uses the helper on the iPhone. The Mac must start that helper again if it stops. For development, pass `--pair-tailscale MAC_IP` to the companion and `--pair-tailscale MAC_IP PORT` to the debug iPhone app. Compare and approve the codes on both devices.
 
 ## Translate and change languages by voice
 

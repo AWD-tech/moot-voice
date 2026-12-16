@@ -181,6 +181,9 @@ import UIKit
       model.learning.preview([.tasks, .clock(.stopwatch)])
       precondition(model.learning.save())
       model.save()
+      model.teachingApp = "duolingo"
+      model.voice.onText?("Remember Tap practice first")
+      precondition(model.knowledge.recall("duolingo") == ["Tap practice first"])
       model.send("Note Cobalt Lantern")
       model.send("New task Copper Meadow")
       model.send("Queue Second task")
@@ -190,6 +193,8 @@ import UIKit
       return
     }
     precondition(phase == "read")
+    model.send("Recall Duolingo")
+    precondition(model.answer == "Tap practice first")
     precondition(model.learning.idle && model.learning.saved.map(\.steps) == [[.tasks, .clock(.stopwatch)]])
     precondition(model.note == "Cobalt Lantern")
     precondition(model.board.items.map(\.state) == [.paused, .queued])

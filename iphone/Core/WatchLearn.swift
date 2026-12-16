@@ -20,7 +20,7 @@ struct LearnedRoutine<Step: Codable & Equatable>: Codable, Equatable, Identifiab
 /// review operations. None constitutes permission to run a step.
 struct WatchLearn<Step: Codable & Equatable> {
   typealias Routine = LearnedRoutine<Step>
-  static var maxSteps: Int { 16 }
+  static var maxSteps: Int { 17 }
   static var maxRoutines: Int { 12 }
 
   private(set) var saved: [Routine]

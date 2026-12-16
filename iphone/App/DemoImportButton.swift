@@ -22,7 +22,7 @@ struct DemoImportButton: View {
           Label("Choose a screen recording", systemImage: "video")
         }
       }
-      Text("Choose your own iPhone recording, up to 30 seconds and 60 MB. Pause on each screen for two seconds. Moot checks English labels on this device. It can suggest Messages, Notes, Photos, Calculator, YouTube and Clock tabs. It can miss screens or guess wrong. Review up to 16 steps before use.")
+      Text("Choose your own iPhone recording, up to 30 seconds and 60 MB. Pause on each screen for two seconds. Moot can suggest swipes in any app with readable moving text. It recognizes some app screens. Review each step. To teach an existing shortcut, say “When I say practice, run shortcut Daily Practice”.")
         .font(.footnote).foregroundStyle(.secondary)
       if !message.isEmpty { Text(message).font(.footnote) }
     }

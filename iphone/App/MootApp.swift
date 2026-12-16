@@ -275,8 +275,11 @@ struct Home: View {
           .accessibilityIdentifier("answer").textSelection(.enabled)
           if voice.speaking { WoofCredit() }
           if let app = model.teachingApp, model.learning.canStart {
+            if model.provider.external && model.knowledge.guides[app] != nil {
+              Button("Research with " + model.provider.rawValue) { model.researchWithProvider(app) }
+            }
             DemoImportButton { steps in
-              model.learning.preview([.lesson(app)] + steps.prefix(15))
+              model.learning.preview([.lesson(app)] + steps)
               model.selected = 3
             }
           }
