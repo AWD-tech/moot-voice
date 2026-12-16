@@ -64,20 +64,10 @@ for src in worker/*.py; do
   mv -f "$file.next" "$file"
 done
 (cd "$dir" && venv/bin/python -Es -c 'import engine, quick, screen_reader, Vision, pywhispercpp.model')
-if ! $reuse; then
-  tmp="$(mktemp -d "$apps/.moot.XXXXXX")"
-  ditto .build/Moot.app "$tmp/Moot.app"
-  codesign --verify --deep --strict "$tmp/Moot.app"
-  if [[ -e "$app" ]]; then mv "$app" "$tmp/previous.app"; fi
-  if ! mv "$tmp/Moot.app" "$app"; then
-    if [[ -d "$tmp/previous.app" ]]; then mv "$tmp/previous.app" "$app"; fi
-    fail 'Could not place the new application.'
-  fi
-  if [[ -d "$tmp/previous.app" ]]; then
-    mkdir -p "$dir/backups"
-    mv "$tmp/previous.app" "$dir/backups/Moot-$(date +%s).app"
-  fi
-  rmdir "$tmp"
+if ! $reuse || [[ -n ${MOOT_SIGN_IDENTITY:-} ]]; then
+  source_bundle=.build/Moot.app
+  if $reuse; then source_bundle="$app"; fi
+  bash scripts/install_bundle.sh "$source_bundle" "$app" "$dir/backups"
 fi
 codesign --verify --deep --strict "$app"
 echo "Ready at $app"

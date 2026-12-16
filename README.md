@@ -18,6 +18,10 @@ bash setup.sh
 
 Setup builds and signs Moot locally, downloads the speech models and installs a Python 3.13 environment in `~/Library/Application Support/MootVoice`. It opens the app from `/Applications` or, if you lack write access there, `~/Applications`. To update, quit Moot, pull the latest source and rerun setup.
 
+Worker updates reuse the signed app when its native sources match. When setup replaces an existing app, it archives the previous bundle as a verified ZIP under `~/Library/Application Support/MootVoice/backups`. Keep the backup zipped until you need to restore it.
+
+Source builds use ad hoc signing by default. macOS can require new approval when that signature changes. If you have a code signing certificate, you can set `MOOT_SIGN_IDENTITY` to its 40-character SHA-1 fingerprint and optionally set `MOOT_SIGN_KEYCHAIN` to the keychain path when running setup. Keep using the same identity for native updates. Setup checks the [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) before replacing a certificate-signed app.
+
 ## First launch
 
 Choose **Allow** for each feature you want. macOS may ask you to turn on Moot in **System Settings → Privacy & Security**.
@@ -29,7 +33,7 @@ Choose **Allow** for each feature you want. macOS may ask you to turn on Moot in
 | Screen & System Audio Recording | Read visible text in the front window and locate labels. |
 | Accessibility | Inspect controls, click and type in other apps. |
 
-Choose **Continue for now** to skip a permission. Return through **Moot → Settings → Permissions**. If a switch is already on and Moot still asks for access, choose **Reopen Moot**. A change to the signed executable can require fresh approval. Keep a single installed copy.
+Choose **Continue for now** to skip a permission. Return through **Moot → Settings → Permissions**. If a switch is already on and Moot still asks for access, choose **Reopen Moot**. A change to the signed executable can require fresh approval. Keep a single installed copy. If an older installation still appears in Accessibility, remove the stale Moot entry with **−**, add your installed Moot with **+**, and enable it. Reopen Moot when you are ready to end the current voice session.
 
 ## Try it
 
@@ -41,6 +45,8 @@ Open a window with a visible Search field. Tap the microphone or press **Control
 | “Identify the focused app” | Ask macOS for its name. “What about now?” checks again. |
 | “Did that work?” | Recheck the last window change or verified single-field edit, or report what Moot could verify at the time. |
 | “What’s currently shown on screen?” | Name the front app. Say “Tell me more” for details. |
+| “What did I just ask?” | Hear the last eligible request. Say “Retry” or “Try again” after a failed lookup. |
+| “Close System Settings” | Close a single verified, unprotected System Settings window with automatic simple actions enabled. Other window closes require review. |
 | “Can you minimize it?” | Minimize the window just identified. “Bring it back” restores it. |
 | “What PDF is open?” | Name the open PDF. Bring it to the front in Preview and say “Read the PDF” to hear visible text. |
 | “Watch my screen” | Follow changes locally. Switch windows, then ask “What changed?” |
@@ -58,6 +64,8 @@ Say **“Can you minimize the open ChatGPT app?”** for a single direct action.
 - [What Moot verifies and where it stops](docs/verification.md)
 - [Voice tools, drafts and trusted MCP connections](docs/tools.md)
 - [Skillboy, skills.sh and installed skills](docs/skills.md)
+
+The retry feature keeps one short request in memory, available for five minutes. It accepts ordinary questions and named minimize, hide, restore and System Settings close requests. Retry looks up the target again. Once Moot has attempted a window change, name the target again to request another change. You can still ask what you said. Stop, Clear, changing providers and starting a new review clear retry memory. Dictation and approvals cannot be replayed. For pending text, say **“Read back my text”** before confirming.
 
 Moot uses a local window reference for up to two minutes. A new topic or Stop clears the conversation’s reference. A focus question needs only an app name. Reading labels, capturing pixels and changing a window each need their own checks.
 

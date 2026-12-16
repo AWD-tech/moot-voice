@@ -4,11 +4,12 @@ from pathlib import Path
 from collections import defaultdict,deque
 import httpx, steps, grounding, handoff, voice_profiles, triggers, navigation
 from sight import Sight, screen_intent, launch_helper
-from window_commands import request_text, window_command, app_question, requested_window_change
+from window_commands import request_text, window_command, app_question, requested_window_change, names_settings_close, incomplete_close
 import menu_actions, sequence_voice, voice_tools
 import plan_session, control_dialog, task_board, secrets, key_actions, diagram
 import settings_pages, link_actions
 from skill_voice import SkillSession, SkillRequest
+from turn_memory import LastTurn
 import numpy as np
 
 ROOT=Path.home()
@@ -113,7 +114,7 @@ def brief_question(text):
 
 
 from speech_gate import PlaybackGuard, SpeechGate, resample
-from recognition import VoiceDetector, transcript
+from recognition import VoiceDetector, transcript, end_silence
 
 class Listener:
     def __init__(self):
@@ -127,15 +128,21 @@ class Listener:
         self.recent=np.empty(0,dtype=np.float32)
         self.discarding=False
         self.probability=0.
+        self.level=0.
         if self.detector:self.detector.reset()
-    def add(self,data,sr,overlap=False):
+    def add(self,data,sr,overlap=False,partial=""):
         x=np.frombuffer(data,dtype='<f4')
         if not len(x) or not 8000<=sr<=192000:return
         x=resample(x,sr)
         rms=float(np.sqrt(np.mean(x*x)))
         if self.detector is not None:
-            self.probability=self.detector.update(x)
-            loud=self.probability>(.23 if self.voiced else .45) and rms>(.0015 if self.voiced else .002)
+            # Use bounded gain only for speech detection. A short peak hold
+            # keeps the sound floor from pumping up between syllables.
+            self.level=max(rms,self.level * (.5 ** (len(x)/4800)))
+            gain=min(12.,max(1.,.014/max(self.level,1.e-5)))
+            self.probability=self.detector.update(x*gain)
+            loud=(self.probability>(.23 if self.voiced else .45)
+                  and rms*gain>(.0015 if self.voiced else .002))
         else:
             # Warm-up and installations without a VAD. Measure sustained
             # energy over 60 ms so one key strike can't start a command.
@@ -162,7 +169,7 @@ class Listener:
             self.discarding=True
             self.voiced=0
             return
-        if self.voiced and self.quiet>=4800:
+        if self.voiced and self.quiet>=4800 and self.quiet>=end_silence(partial):
             pcm=np.concatenate(self.parts) if self.voiced>=(1281 if overlap else 2400) else None
             self.clear()
             return pcm
@@ -190,16 +197,16 @@ class Listener:
         if peak < .0001 or not np.isfinite(peak):return ''
         if self.model is None:self.warm()
         if 0 < peak < .55:
-            x=x*min(32.,.55/peak)
+            x=x*min(96.,.55/peak)
         audio=np.pad(x,(1600,3200))
         # Preserve the full spoken interval while avoiding 30 s of padded audio
         # for each short voice command. Preview and final models have separate locks.
-        context=min(1500,max(320 if preview else 480,len(audio)//320+128))
+        context=min(1500,max(320 if preview or len(audio)<=48000 else 480,len(audio)//320+128))
         fast=preview and self.fast_model is not None and self.fast_model is not self.model
         model,lock=(self.fast_model,self.fast_guard) if fast else (self.model,self.guard)
         with lock:
             # Bias spelling only. No commands, previous turns, or screen contents.
-            hints="" if fast else 'Moot, ChatGPT, Codex, Safari, Preview, Finder, Notes.'
+            hints="" if fast else 'Moot, ChatGPT, Codex, Google Chrome, System Settings, Safari, Preview, Finder, Notes.'
             pieces=model.transcribe(audio,audio_ctx=context,max_tokens=0,initial_prompt=hints)
             return ' '.join(s.text.strip() for s in pieces)
 
@@ -315,6 +322,7 @@ async def speak(text,voice,assistant):
 
 class Assistant:
     def __init__(self):
+        self.memory=LastTurn()
         self.hist=defaultdict(lambda:deque(maxlen=12))
         self.navigation=navigation.Navigation(lambda **event:emit(**event),direct)
         self.triggers=triggers.Triggers(lambda **event:emit(**event),V/"snap-rule.json")
@@ -460,6 +468,7 @@ class Assistant:
             self.plan.finish(run)
 
     def publish_review(self,action,label,state='Review',**extra):
+        self.memory.clear()
         self.pending=(action,time.monotonic())
         self.review_id=secrets.token_hex(16)
         emit(answer=label,pending=label,state=state,reviewID=self.review_id,**extra)
@@ -637,7 +646,7 @@ class Assistant:
             await self.tell(result['answer'])
         return True
 
-    async def context_answer(self,simple,command=None,*,identify=False):
+    async def context_answer(self,simple,command=None,*,identify=False,retrying=False):
         verb,target=command or (None,None)
         if self.subject and time.monotonic()-self.subject[2]>120:self.subject=None
         if verb and target is not None:
@@ -684,6 +693,19 @@ class Assistant:
             await self.show_observation(op,result)
             return True
         if verb=='close':
+            # A named, reversible Settings close can run in simple-command
+            # mode. Pronouns, other apps and proposed clicks still need review.
+            if (target=='System Settings' and not retrying and self.auto and not self.spoken_overlap
+                    and names_settings_close(simple) and current.get('systemSettings') is True):
+                self.memory.mark_sent()
+                action['settingsOnly']=True
+                emit(state='Acting')
+                result=await self.window_request(action)
+                if not self.stop.is_set():
+                    self.subject=None
+                    self.record(action,result)
+                    await self.tell(result)
+                return True
             if await self.window_request({'ref':ref,'verb':'verify'})!='ready':
                 if not self.stop.is_set():await self.tell('Bring that window to the front first.')
                 return True
@@ -697,6 +719,9 @@ class Assistant:
             self.publish_review(action,label)
             await self.read(label+'. Say confirm or cancel.')
             return True
+        # Consume a named command before dispatch. A second retry must
+        # never operate on the next visible window after the first moved.
+        self.memory.mark_sent()
         emit(state='Acting')
         result=await self.window_request(action)
         if self.stop.is_set():return True
@@ -840,10 +865,24 @@ class Assistant:
                 return
             emit(heard=t,answer='',pending='',state='Thinking')
             simple=request_text(t)
+            recall=self.memory.resolve(simple)
+            if recall:
+                mode,value=recall
+                if mode=='say':
+                    await self.tell(value)
+                    return
+                t=value
+                simple=request_text(t)
+                emit(heard=t)
+            else:
+                self.memory.remember(t,simple)
+            if incomplete_close(simple):
+                await self.tell('Which window should I close?')
+                return
             if (change:=requested_window_change(simple)):
                 self.drop_control()
                 self.receipt=None
-                await self.context_answer(simple,change)
+                await self.context_answer(simple,change,retrying=bool(recall))
                 return
             if await self.navigation.handle(self,simple):return
             if await self.triggers.request(self,simple):return
@@ -984,8 +1023,16 @@ class Assistant:
                 # Carry context only into an explicit conversational follow-up.
                 followup=re.match(r"^(?:and |why[?!.]*$|go on|continue|tell me more|what about |explain that|repeat that|say that again|can you repeat)",t,re.I)
                 if not followup:self.hist[name].clear()
-                reply,proposal=await ask(name,t,tuple(self.hist[name]) if followup else ())
+                previous_turns=self.hist[name]
+                if (recall and len(previous_turns)>=2 and previous_turns[-2].get('content')==t):
+                    previous_turns.pop()
+                    previous_turns.pop()
+                reply,proposal=await ask(name,t,tuple(previous_turns) if followup else ())
                 if self.stop.is_set():return
+                if recall and proposal:
+                    self.memory.clear()
+                    await self.tell('Please name the action and target again.')
+                    return
                 if reply=='LOCAL_STATUS' or grounding.unsupported_claim(reply):
                     await self.capabilities()
                     return
@@ -1000,6 +1047,7 @@ class Assistant:
             if proposal:
                 await self.review_action(proposal,explicit=allowed(simple) and proposal==simple)
             elif reply:
+                self.memory.remember_reply(reply)
                 emit(answer=reply)
                 await self.read(reply)
         except asyncio.CancelledError:raise
@@ -1034,6 +1082,7 @@ class Assistant:
             self.triggers.off()
             self.navigation.clear()
             self.cancel()
+            self.memory.clear()
             self.hist.clear()
             self.skills.clear();self.plan.clear();self.drop_control()
             self.observation=self.subject=self.receipt=None
@@ -1187,7 +1236,7 @@ class Assistant:
                 if review:self.review_samples+=len(pcm)
                 was_voiced=self.ear.voiced
                 discarding=self.ear.discarding
-                x=self.ear.add(pcm.tobytes(),16000,bool(self.interrupted_text))
+                x=self.ear.add(pcm.tobytes(),16000,bool(self.interrupted_text),self.last_interim)
                 if self.ear.discarding:
                     if not discarding:
                         self.segment+=1
@@ -1264,6 +1313,8 @@ class Assistant:
             if not self.current or self.current.done():self.ready()
         elif op=='options':
             if m['provider']!=self.name:
+                self.memory.clear()
+                self.hist.clear()
                 self.triggers.off()
                 self.navigation.clear()
                 self.skills.clear();self.plan.clear();self.drop_control()
@@ -1275,6 +1326,7 @@ class Assistant:
             self.triggers.off()
             self.navigation.clear()
             self.cancel()
+            self.memory.clear()
             self.hist.clear()
             self.skills.clear();self.plan.clear();self.drop_control()
             self.observation=self.subject=self.receipt=None

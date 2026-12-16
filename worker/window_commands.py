@@ -74,6 +74,26 @@ def window_command(text):
         return verb, name
 
 
+# Spoken punctuation and polite lead-ins are common. Keep the entire
+# utterance anchored, including the one named app and any trailing context.
+_SETTINGS_CLOSE = re.compile(
+    r"(?:(?:i request (?:the|this) action directly[., ]+)?"
+    r"(?:i (?:ask|am asking|would like) you to|i['’]m asking you to)[, ]+)?"
+    r"(?:please )?close[,. ]+(?:the |my )?(?:open )?system[., ]+settings"
+    r"(?: (?:app|application|window))?"
+    r"(?: (?:(?:that|which) (?:is|was)|that['’]s) (?:currently )?open)?"
+    r"(?: (?:on|to|in) (?:my |this |the )?(?:mac|macbook|screen|desktop|display|computer))?",
+    re.I)
+
+
+def incomplete_close(text):
+    return bool(re.fullmatch(r'close(?: (?:the|my|a|(?:the )?system))?',text,re.I))
+
+
+def names_settings_close(text):
+    return bool(_SETTINGS_CLOSE.fullmatch(text))
+
+
 def requested_window_change(text):
     """Keep both halves of a spoken screen question plus a window request.
 
@@ -84,6 +104,8 @@ def requested_window_change(text):
     if not text.isprintable() or len(text) > 240:
         return
     name = r"[\w][\w &+’'#\-]{0,64}"
+    if names_settings_close(text):
+        return 'close', 'System Settings'
     combined = re.fullmatch(
         r"(?:do (?:you see|i have)|is) (?:the )?(" + name + r") (?:currently )?open"
         r"(?: on (?:my |the )?(?:screen|display|desktop))?[.?!, ]+"

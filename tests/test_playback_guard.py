@@ -104,3 +104,43 @@ class PlaybackTests(unittest.IsolatedAsyncioTestCase):
         a.ear.voiced = 8000
         await a.partial(np.ones(8000,dtype=np.float32),a.epoch)
         self.assertEqual(self.events[-1]['heard'],'System Settings')
+
+    async def test_pause_after_verb_keeps_target_in_same_request(self):
+        a = self.a
+        a.last_preview = float('inf')
+        a.ear.decode = lambda data: 'Close System Settings.'
+        await self.feed(np.full(7200,.06))
+        a.last_interim = 'Close.'
+        await self.feed(np.zeros(8320))
+        self.assertIsNone(a.hearing)
+        self.assertGreater(a.ear.voiced,0)
+        await self.feed(np.full(10240,.06))
+        a.last_interim = 'Close System Settings.'
+        await self.feed(np.zeros(5760))
+        await a.hearing
+        a.start.assert_awaited_once_with('Close System Settings.')
+
+    async def test_dictation_can_pause_without_submitting_a_prefix(self):
+        a = self.a
+        a.last_preview = float('inf')
+        a.ear.decode = lambda data: 'Type the red folder.'
+        await self.feed(np.full(7200,.06))
+        a.last_interim = 'Type the red'
+        await self.feed(np.zeros(10880))
+        self.assertIsNone(a.hearing)
+        await self.feed(np.full(5440,.06))
+        await self.feed(np.zeros(15360))
+        await a.hearing
+        a.start.assert_awaited_once_with('Type the red folder.')
+
+    async def test_unfinished_close_never_becomes_a_proposed_click(self):
+        a = self.a
+        del a.start
+        a.voice='off'
+        with patch.object(engine,'ask',new_callable=AsyncMock) as provider:
+            for prompt in ('Close.', 'Close the', 'Close System'):
+                await a.start(prompt)
+                await a.current
+                self.assertTrue(any('Which window' in e.get('answer','') for e in self.events))
+                self.assertIsNone(a.pending)
+            provider.assert_not_awaited()

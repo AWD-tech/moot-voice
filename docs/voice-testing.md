@@ -6,6 +6,7 @@ Run these commands in a Moot checkout after setup. They use the local speech mod
 runtime="$HOME/Library/Application Support/MootVoice"
 "$runtime/venv/bin/python" tests/voice_benchmark.py --models "$runtime" --name holdout
 "$runtime/venv/bin/python" tests/voice_mic_trial.py --synthetic
+"$runtime/venv/bin/python" tests/voice_quiet_trial.py
 "$runtime/venv/bin/python" tests/test_voice_cues.py
 ```
 
@@ -21,7 +22,40 @@ Run `bash scripts/test.sh` for the playback guard, live captions and close-windo
 
 For a manual check, enable the mic, select **Preview voice** and keep quiet until Listening returns. Verify that the complete sentence plays once and no new prompt appears. Repeat while saying **Stop**. Wait for Listening before starting another request. Ordinary speech is discarded during playback and the following 300 milliseconds. Do not rely on an interruption to undo a completed action.
 
-In local testing, three simulated room echoes of Juno saying “System Settings is in front” used delays of 30, 120 and 240 milliseconds with different gains and playback rates. No extra request or interruption occurred. A separate installed-worker test enabled simulated input during preparation, completed the 2.4 second Juno preview and returned to Listening. The physical mic-and-speaker test lost its connection. A complete live conversation remains unverified.
+In local testing, three simulated room echoes of Juno saying “System Settings is in front” used delays of 30, 120 and 240 milliseconds with different gains and playback rates. No extra request or interruption occurred. A separate installed-worker test enabled simulated input during preparation, completed the 2.4 second Juno preview and returned to Listening. An initial hardware trial lost its connection. Later trials are recorded below.
+
+## Quiet speech and retry
+
+The quiet trial scales two synthesized English voices to RMS levels of 0.00055, 0.0011 and 0.0045, then adds seeded noise at 0.00008. Six commands and six short dictations run at each level. Word edits include number formatting. “Ten” transcribed as “10” counts as one edit. The trial also sends four quiet utterances through the listener with a simulated window. It checks a denied lookup, recall, a fresh lookup and one dispatch, then refuses a second dispatch.
+
+On an Apple silicon Mac with macOS 26.4, the original detector missed all 12 commands at the lowest level. With bounded gain and adjusted short-utterance decoding, the listener detected all 72 samples. These are development examples, with repeated phrases across levels.
+
+| Synthetic samples | Exact requests | Word edits |
+| --- | --- | --- |
+| Low-volume commands | 35/36 | 2/108 |
+| Low-volume dictation | 23/36 | 16/306 |
+| Separate standard-volume holdout | 24/24 | 0/125 |
+
+One “Retry” became “We try.” Other errors included “folder” becoming “solder” and “Type” becoming “Ty.” Six dictation failures were number formatting. None of eight synthetic keyboard tracks produced a caption or request. Four timed requests finished correctly with a median of 421 ms from the end of speech to the transcript. These figures do not measure a particular person's voice.
+
+Woof gets a spoken spelling of “ree-try” for the single word “retry.” Generated Juno and Mira audio decoded as “retry” in the test sentence. Automatic transcription also recognized the original spelling, so a listener still needs to judge the pronunciation.
+
+## Optional speaker and microphone conversation
+
+Run in a quiet room with the app's own listening session stopped. This opt-in test plays audible prompts and replies. Use a terminal that has microphone permission. The test helper uses the app's VoiceAudio code. It keeps mic samples in memory, limits requests to fixed phrases and disables desktop dispatch. The helper exits after 85 seconds at most.
+
+```bash
+runtime="$HOME/Library/Application Support/MootVoice"
+"$runtime/venv/bin/python" tests/voice_room_trial.py --live-room
+```
+
+The default uses local help. Add `--codex` to send three predefined geography questions and their conversation history to your configured Codex provider. Use `--source` to test the checkout worker. The test checks the transcript, answer, player completion and acoustic correlation with the recorded input.
+
+On the built-in MacBook Air speakers and microphone, one earlier run stalled on a follow-up. A later run completed France, Italy and Spain in 47.1 seconds with Paris, Rome and Madrid in the answers. All three Juno replies reached playback completion. The microphone matched each reply and there were no extra requests. System speech generated the questions. This run preceded the quiet speech and retry changes. Human speech with the latest worker is still unverified.
+
+A separate live “Close System Settings” trial reproduced a false negative when the app exited. After the fix, Moot reported “Window closed” and the process was gone. The harness retained an outdated app reference and marked the run failed. A follow-up with a pause verified the close by process lookup, but picked up an unexpected extra transcript and ended before playback finished. That trial failed. Chrome selection, permission denial and retry were checked with simulated targets. Live Chrome control from the updated app remains unverified.
+
+The short-command path and longer pauses for incomplete speech were informed by OpenSkydive's public [command parser](https://github.com/nafisfaysal/OpenSkydive/blob/3fdacc372ddf80f18f7cb0e863e9c843c08784a5/Sources/OpenSkydive/Commands.swift) and [speech boundaries](https://github.com/nafisfaysal/OpenSkydive/blob/3fdacc372ddf80f18f7cb0e863e9c843c08784a5/Sources/OpenSkydive/SpeechBoundary.swift). Moot checks its own target identity and outcome.
 
 ## Optional microphone check
 

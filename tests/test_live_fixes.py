@@ -22,7 +22,7 @@ class EchoTests(unittest.TestCase):
         self.assertEqual(ear.voiced, 0)
         self.assertEqual(ear.decode(np.zeros(640, dtype='float32')), '')
         ear.model.transcribe.assert_not_called()
-        for level, expected in [(.03, .55), (.8, .8), (.001, .032)]:
+        for level, expected in [(.03, .55), (.8, .8), (.001, .096), (.0002, .0192)]:
             ear.decode(np.full(640, level, dtype='float32'))
             self.assertAlmostEqual(float(ear.model.transcribe.call_args.args[0].max()), expected)
 

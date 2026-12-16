@@ -1,6 +1,7 @@
 """Render one local reply with the optional Underdog Woof model or launcher."""
 import argparse
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -23,7 +24,15 @@ def model_root():
                  (root / 'woof_int8.npz').is_file()), None)
 
 
+def spoken_text(text):
+    # Give Woof an explicit syllable boundary. The actual command, answer
+    # and dictation text always keep their original spelling.
+    return re.sub(r'\bretry\b', lambda m: 'Ree-try' if m[0][0].isupper() else 'ree-try',
+                  text, flags=re.I)
+
+
 def render(text, voice, output):
+    text = spoken_text(text)
     profile = PROFILES[voice]
     model = model_root()
     cli = Path.home() / '.local/bin/woof-tts'

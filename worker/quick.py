@@ -354,6 +354,18 @@ def choose_window(app, verb):
         return focused
     windows = [w for w in attr(app,'Windows') or []
                if attr(w,'Subrole') == 'AXStandardWindow']
+    if verb == 'minimize':
+        # Chromium can keep reporting its last minimized main window.
+        # Never move from a sheet to the document behind it.
+        if focused is not None and focused not in windows:
+            return None
+        visible = [w for w in windows if attr(w,'Minimized') == False]
+        if focused is not None and focused in visible:
+            return focused
+        if len(visible) == 1:
+            return visible[0]
+        if visible:
+            return None
     if verb == 'restore':
         minimized = [w for w in windows if attr(w,'Minimized')]
         if len(minimized) == 1:
@@ -396,6 +408,8 @@ class WindowReference:
         name=str(owner.localizedName() or 'Desktop')
         if not ready(False):
             if not target and front()!=pid:return 'Focus changed. Ask again.'
+            if verb in ('minimize','hide','restore','close'):
+                return 'Allow Moot in Privacy & Security → Accessibility, then repeat the request.'
             return {'name':name,'ref':None}
         app=ax.AXUIElementCreateApplication(pid)
         ax.AXUIElementSetMessagingTimeout(app,.25)
@@ -408,7 +422,11 @@ class WindowReference:
         self.origin=context(window)[1:]
         self.implicit=not target
         self.saved=(token,time.monotonic(),owner,window)
-        return {'name':name,'ref':token}
+        result={'name':name,'ref':token}
+        if verb=='close' and target=='System Settings':
+            from window_close import system_settings
+            result['systemSettings']=system_settings(owner)
+        return result
 
     def act(self,action,stop):
         missing='That window is no longer available.'
@@ -436,7 +454,8 @@ class WindowReference:
         if verb=='close':
             from window_close import perform as close_window
             self.saved=None
-            return close_window(sys.modules[__name__],owner,app,window,self.origin,stop)
+            return close_window(sys.modules[__name__],owner,app,window,self.origin,stop,
+                                settings_only=action.get('settingsOnly') is True)
         if verb=='menu':
             from menu_actions import perform as send_menu
             error=send_menu(owner.processIdentifier(),window,action.get('menu'),stop.is_set)
