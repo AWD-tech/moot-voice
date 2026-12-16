@@ -12,6 +12,7 @@ struct ControlView: View {
     NavigationStack {
       List {
         TrialSection(session: model.calculator, review: model.reviewNavigation)
+        GestureStudio(coach:model.gestures,session:model.calculator)
         WatchLearnSection(model: model, session: model.calculator)
         NavigationLink {
           SystemAccessGuide()

@@ -64,7 +64,8 @@ def prepare(out):
     tests = out / "iCTRLUITests"
     for obsolete in ("KeychainStore.swift", "TokenFileStore.swift"):
         (out / "iCTRLKit" / obsolete).unlink()
-    for source in (PHONE / "Helper/ProfileTrial.swift", PHONE / "Lab/ProfileTask.swift",
+    for source in (PHONE / "Helper/GestureTrial.swift", PHONE / "Lab/GesturePlan.swift",
+                   PHONE / "Helper/ProfileTrial.swift", PHONE / "Lab/ProfileTask.swift",
                    PHONE / "Helper/LiveTrial.swift", PHONE / "Lab/LiveCommand.swift", PHONE / "Lab/SpokenCommand.swift",
                    PHONE / "Helper/Calculator.swift", PHONE / "Helper/Pairing.swift",
                    PHONE / "Helper/TrialTrust.swift", PHONE / "Lab/DeviceCommand.swift",

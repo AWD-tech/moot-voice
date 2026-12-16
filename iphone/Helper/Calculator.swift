@@ -1,8 +1,7 @@
 import XCTest
 import Vision
 
-// Only the dedicated development runner links this. Never accept coordinates,
-// a URL, an arbitrary bundle identifier or text to type. Return a status, never screen content.
+// Gesture teaching uses a separate, authenticated request and a short-lived preview.
 enum CalculatorTrial {
   // One use, same helper session, same post. No caption, URL or token in logs.
   private static var candidate: (owner: String, id: UUID, topic: VideoTopic, identity: String, until: ContinuousClock.Instant)?
@@ -14,7 +13,7 @@ enum CalculatorTrial {
       print("Moot action status: " + status)
       return ["status": .string(status), "target": .string(target)]
     }
-    guard Thread.isMainThread, let token = params?["operation"]?.stringValue, token.utf8.count < 512,
+    guard Thread.isMainThread, let token = params?["operation"]?.stringValue, token.utf8.count < (params?["gesture"]?.stringValue == "v1" ? 18000 : 512),
       let data = Data(base64Encoded: token),
       let sessionID = params?["__mootSessionID"]?.stringValue,
       let expires = Double(params?["__mootExpiresAt"]?.stringValue ?? ""), expires.isFinite,
@@ -32,6 +31,14 @@ enum CalculatorTrial {
         }
     }
     guard authorized() else { return receipt("blocked") }
+    if params?["gesture"]?.stringValue == "v1" {
+      guard let operation = try? JSONDecoder().decode(GestureOperation.self,from:data),
+        let key = AuthManager.shared.activeSessions.first(where: { $0.id == sessionID })?.key else {return receipt("blocked")}
+      let result = GestureTrial.run(operation,owner:sessionID,key:key,authorized:authorized)
+      guard authorized(),let encoded = try? JSONEncoder().encode(result) else {return receipt("blocked")}
+      print("Moot gesture status: " + result.status)
+      return ["gesture":.string(encoded.base64EncodedString())]
+    }
     if params?["profile"]?.stringValue == "check" {
       guard let task = try? JSONDecoder().decode(ProfileTask.self, from: data) else { return receipt("blocked") }
       let proof = params?["proof"]?.stringValue.flatMap(UUID.init(uuidString:))

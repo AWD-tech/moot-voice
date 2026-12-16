@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor final class Assistant: ObservableObject {
   private let phone = PhoneActions()
   let calculator = CalculatorSession()
+  let gestures = GestureCoach()
   @Published var learning = WatchLearn<LearnedStep>()
   private var calculatorResult: String?
   @Published var deviceRequest: DeviceCommand?
@@ -264,6 +265,7 @@ import SwiftUI
   }
   func protect() {
     stopHandsFree()
+    gestures.clear()
     calculator.suspendPairing()
     learning.discard()
     clearDirectMessage()
@@ -583,6 +585,20 @@ import SwiftUI
     guard !text.isEmpty else { return }
     if learning.session != nil && ["stop watching", "stop learning"].contains(ShortcutBinding.normalize(text)) {
       stopWatching()
+      return
+    }
+    let phrase = GestureRoutine.key(text)
+    if !away, !supervised, allowSendShortcut, phrase.hasPrefix("run routine ") {
+      let name = String(phrase.dropFirst("run routine ".count))
+      guard let item = gestures.saved.first(where:{ GestureRoutine.key($0.name) == name }) else {
+        reply("No saved routine with that name."); return
+      }
+      cancel(); input = ""; request = text
+      Task { [weak self] in
+        guard let self else {return}
+        await gestures.replay(item, calculator)
+        if away {calculatorResult = gestures.status} else {reply(gestures.status,read:false)}
+      }
       return
     }
     let lastApp = teachingApp

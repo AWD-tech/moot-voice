@@ -63,6 +63,7 @@ struct Root: View {
     #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst) && !targetEnvironment(simulator) && !MOOT_SMOKE
     .task {
       let arguments = ProcessInfo.processInfo.arguments
+      if arguments.contains("--clock-gesture-check") { await model.gestures.checkClock(model.calculator) }
       if let i = arguments.firstIndex(of: "--moot-tailnet"), arguments.indices.contains(i + 1),
          let peer = TailnetAddress(arguments[i + 1]) {
         UserDefaults.standard.set(peer.text, forKey: "lastTailnetPeer")

@@ -807,3 +807,33 @@ private struct AppReviewSpeech: View {
     voice.toggle(requireFinal: true)
   }
 }
+
+extension CalculatorSession {
+  func gesture(_ op:GestureOperation, rest:[GestureStep] = []) async throws -> GestureReceipt {
+    guard let client,available,!running,active else {throw RunnerError.notPaired}
+    cancel()
+    let id = generation
+    running = true
+    allowance = UIApplication.shared.beginBackgroundTask(withName:"Moot workflow") { [weak self] in
+      Task { @MainActor in if self?.generation == id {self?.cancel()} }
+    }
+    defer { if generation == id {running = false;finishAllowance()} }
+    _ = try await client.call("moot_ready",timeout:4)
+    func run(_ op:GestureOperation) async throws -> GestureReceipt {
+      guard generation == id,!Task.isCancelled else {throw CancellationError()}
+      let result = try await client.call("moot_action",["gesture":.string("v1"),
+        "operation":.string(try JSONEncoder().encode(op).base64EncodedString()),
+        "sent":.string(String(Date().timeIntervalSince1970))],timeout:20)
+      guard generation == id,let raw = result["gesture"]?.stringValue,let data = Data(base64Encoded:raw) else {throw CancellationError()}
+      return try JSONDecoder().decode(GestureReceipt.self,from:data)
+    }
+    var receipt = try await run(op)
+    if case .replay(_, let runID,0,false) = op {
+      for (index, step) in rest.enumerated() {
+        guard receipt.status == "verified" else {return receipt}
+        receipt = try await run(.replay(step,run:runID,index:index+1,last:index+1 == rest.count))
+      }
+    }
+    return receipt
+  }
+}

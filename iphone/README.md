@@ -81,7 +81,7 @@ The paired helper can open these apps. Additional in-app actions are limited to 
 
 Say “Open Discord” or “Open Instagram” to request a launch. Naming a social app alone leaves it closed. Opening apps, switching Clock tabs and scrolling start directly. A typed direct link gets a separate review. An explicit spoken command for a specific post can run after target checks. With **Settings → Listen for confirmation** enabled, eligible requests can start a separate recording for review. Say “Run once” or “Confirm” to approve, or “Cancel” to decline. Questions and combined instructions do not approve an action. Nearby speech can count as a decision.
 
-App Control cannot type a draft, send a message, change a translation language or tap arbitrary controls. For a launch, the helper checks only that the requested app stays in front. An explicit scroll request checks visible accessibility labels and may use local image recognition to confirm feed changes. Feed checks run locally. For an explicit topic Like with a provider selected, Moot may offer a matching caption for review before sharing it with that provider. For Clock and Calculator controls, it stops on unexpected prompts or a lock. Moot Trial may use on-device text recognition to read the Calculator display. The helper returns the outcome and app identifier to Moot. If verification fails or times out, inspect the app before retrying. A key may already have been pressed.
+App Control cannot type a draft, send a message, change a translation language or tap arbitrary controls outside the supervised gesture workflow. For a launch, the helper checks only that the requested app stays in front. An explicit scroll request checks visible accessibility labels and may use local image recognition to confirm feed changes. Feed checks run locally. For an explicit topic Like with a provider selected, Moot may offer a matching caption for review before sharing it with that provider. For Clock and Calculator controls, it stops on unexpected prompts or a lock. Moot Trial may use on-device text recognition to read the Calculator display. The helper returns the outcome and app identifier to Moot. If verification fails or times out, inspect the app before retrying. A key may already have been pressed.
 
 ## Background actions
 
@@ -117,6 +117,14 @@ Say **“Open iMessage, respond to Alex with I’m on my way and send.”** Allo
 2. First preview both fields with **Show Result**, using test data. Then replace the preview with **Send Message**, using only the recipient value as the destination and the message value as the body. Check the shortcut before trusting it. [Apple’s shortcut URL](https://support.apple.com/en-is/guide/shortcuts/apd624386f42/10.0/ios/27) passes the phone number and message to that shortcut as JSON text.
 3. Enable **Use my send shortcut** only for a shortcut you trust. A request through the microphone inside Moot ending with “and send” can invoke it immediately for a unique match. Nearby voices may trigger a send. Typed requests still use review. “Ask Moot” through Siri cannot trigger a direct send.
 4. The shortcut can send immediately. iOS may require further approval. Moot cannot inspect the shortcut or verify delivery. Check Messages before retrying.
+
+## Teach gestures
+
+Install the updated development helper and open **Phone → Teach gestures**. Enter the installed app’s name, choose **Preview app**, and demonstrate on Moot’s preview. These are real actions. Choose a harmless starting screen. Use a tap, double tap with the toggle, stationary hold or straight drag. Each step opens the target and returns a fresh preview. To change apps during teaching, edit the app name and preview again.
+
+Give the sequence a unique name and save it. Return the target app to the same starting state. Choose **Run once** or say “Run routine” followed by its name in Talk. Replay leaves the destination visible. Check the last screen if interrupted. Check before retrying because an unverified gesture may already have taken effect.
+
+The paired helper needs to be running. Saved routines contain normalized points, gesture timing, app identifiers, hashed screen landmarks and small grayscale samples. Full previews stay in memory and travel over the authenticated device-local channel. New helper credentials invalidate old step signatures. Protected prompts, keyboards, changing layouts and unrecognized controls can stop a sequence. Use up to 16 verified gestures. Imported videos alone do not supply precise touch data. Multi-finger and curved paths, arbitrary text input and silent recording of other apps are outside this mode.
 
 ## Watch and Learn
 
