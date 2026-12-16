@@ -199,3 +199,69 @@ enum FeedTrial {
     return "scrolled" + String(completed)
   }
 }
+
+extension FeedTrial {
+  static func videoLikes(limit:Int, authorized:()->Bool) {
+    let app = XCUIApplication(bundleIdentifier:DeviceApp.x.bundle)
+    guard (1...5).contains(limit), authorized() else { return }
+    var count = 0
+    func active()->Bool { authorized() && app.state == .runningForeground }
+    var screen:XCUIScreen?
+    func photo()->(CGImage,[UInt8])? {
+      for s in screen.map({[$0]}) ?? XCUIScreen.screens {
+        guard active(), let cg=s.screenshot().image.cgImage else {return nil}
+        var a=[UInt8](repeating:0,count:390*844*4)
+        a.withUnsafeMutableBytes { b in
+          let c=CGContext(data:b.baseAddress,width:390,height:844,bitsPerComponent:8,bytesPerRow:1560,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)
+          c?.draw(cg,in:CGRect(x:0,y:0,width:390,height:844))
+        }
+        if a.strideSample {screen=s;return(cg,a)}
+      }
+      return nil
+    }
+    func pink(_ a:[UInt8],_ x:Int,_ y:Int)->Bool {
+      let i=4*(390*y+x)
+      return a[i]>175 && a[i+1]<102 && a[i+2]>55
+    }
+    func heart(_ a:[UInt8],_ y:Int)->Int? {
+      func ink(_ x:Int,_ j:Int)->Bool {Int(a[(390*j+x)*4+1])>62}
+      guard !ink(12,y), !ink(155,y), (362...378).filter({ink($0,y)}).count>=2,
+        (62...81).filter({ink($0,y)}).count>=2 else{return nil}
+      for x in 178...227 where !ink(x,y) && !pink(a,x,y) {
+        func p(_ i:Int,_ j:Int)->Bool {ink(x+i,y+j) || ink(x+i,y+j+1)}
+        if p(-7,-2) && p(7,-2) && p(-4,-6) && p(4,-6) && p(0,6) && !p(0,-2) && !p(0,2) && !p(-10,0) && !p(10,0){return x}
+      }
+      return nil
+    }
+    for _ in 0..<28 {
+      guard count<limit,active(),let (cg,a)=photo() else{break}
+      let o=VNRecognizeTextRequest()
+      o.usesLanguageCorrection=false
+      try? VNImageRequestHandler(cgImage:cg).perform([o])
+      var found=false
+      for line in o.results ?? [] {
+        let b=line.boundingBox
+        guard let t=line.topCandidates(1).first?.string,b.minX*390>55,b.minX*390<115,
+          t.range(of:#"^[0-9]{1,2}:[0-9]{2}$"#,options:.regularExpression) != nil else{continue}
+        let top=Int((1-b.midY)*844)
+        guard top>130,top<710 else{continue}
+        print("X video",top)
+        for y in (top+22)...(top+58) {
+          guard let x=heart(a,y),let (_,fresh)=photo(),heart(fresh,y)==x,active() else{continue}
+          app.coordinate(withNormalizedOffset:CGVector(dx:CGFloat(x)/390,dy:CGFloat(y)/844)).tap()
+          Thread.sleep(forTimeInterval:0.65)
+          guard let (_,after)=photo(),pink(after,x,y) else{print("X uncertain");return}
+          count+=1; print("X verified",count);found=true;break
+        }
+        if found{break}
+      }
+      if count==limit || !active(){break}
+      app.swipeUp()
+      Thread.sleep(forTimeInterval:0.48)
+    }
+    print("X total",count)
+  }
+}
+private extension Array where Element==UInt8 {
+  var strideSample:Bool { stride(from:0,to:count,by:164).contains { self[$0]>110 } }
+}
