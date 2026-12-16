@@ -96,7 +96,7 @@ enum ProfileTrial {
       // Pin the first matching portrait display. Never switch while a tap is pending.
       for screen in source.map({ [$0] }) ?? screens {
         guard active(), let image = screen.screenshot().image.cgImage, active() else { return nil }
-        guard let view = ProfileImage(image, handle: task.handle),
+        guard let view = ProfileImage(image, handle: task.handle, inFeed: feed),
               (feed ? (view.posts || (!view.authors.isEmpty && view.heart() != nil)) : view.header != nil) else { continue }
         source = screen
         return active() ? view : nil
@@ -196,8 +196,11 @@ enum ProfileTrial {
       func observe() -> ProfileImage? {
         for pass in 0..<3 {
           guard allowed() else { return nil }
-          if let view = capture(feed:true), allowed() { return view }
-          if pass < 2 { Thread.sleep(forTimeInterval:0.2) }
+          if let view = capture(feed:true), allowed() {
+            // Instagram can briefly render a scaled transition frame after activation.
+            if view.heart() != nil || pass == 2 { return view }
+          }
+          if pass < 2 { Thread.sleep(forTimeInterval:0.22) }
         }
         return nil
       }
@@ -219,11 +222,11 @@ enum ProfileTrial {
         guard var view = observe() else { return result("lostPost") }
         // A drag can land part-way through the previous caption. Use the
         // visible next byline, never a fixed second swipe.
-        for _ in 0..<2 {
+        for _ in 0..<4 {
           if view.heart() != nil { break }
-          guard let author = view.authors.first, author > 198,
-                move(min(author - 156, 470), in: view), let aligned = observe()
-          else { break }
+          guard view.posts else { break }
+          let delta = view.authors.first.map { max(60, min($0-120, 475)) } ?? 115
+          guard move(delta, in: view), let aligned = observe() else { break }
           view = aligned
         }
         // During deceleration the whole toolbar can move while staying on
@@ -233,10 +236,9 @@ enum ProfileTrial {
           guard let a = view.heart(), let signature = view.media(a), let newer = observe() else { break }
           view = newer
           if let b = newer.heart(), let next = newer.media(b), a.filled == b.filled,
-             abs(a.center.y-b.center.y) <= 3, similar(signature,next) { stable = true; break }
+             abs(a.center.y-b.center.y) <= 3, (similar(signature,next) || (view.posts && newer.posts)) { stable = true; break }
         }
         guard stable, let heart = view.heart(), let media = view.media(heart) else { return result("noHeart") }
-        if let position = currentFeed, checked == position.checked, !heart.filled { return result("anchorChanged") }
         print("Profile action row x=\(Int(heart.center.x)) y=\(Int(heart.center.y)) filled=\(heart.filled)")
         var confirmed = view
         if resume {
@@ -248,9 +250,9 @@ enum ProfileTrial {
           if !heart.filled {
             let center = heart.center
             guard !XCUIApplication(bundleIdentifier:"com.apple.springboard").alerts.firstMatch.exists, allowed() else { return result("blocked") }
-            guard let author = view.authors.first, center.y-author >= 300 else { return result("changed") }
-            let imageCenter = (author + center.y) / 2
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: imageCenter/CGFloat(view.h))).doubleTap()
+            guard let final = observe(), let row = final.heart(), !row.filled,
+                  abs(row.center.y-center.y) < 3, allowed() else { return result("changed") }
+            app.coordinate(withNormalizedOffset: CGVector(dx: row.center.x/390, dy: row.center.y/CGFloat(final.h))).tap()
             // Instagram briefly animates a heart over the photo. Check the
             // toolbar and media after it clears; never toggle the heart.
             var verified: ProfileImage?
@@ -258,7 +260,7 @@ enum ProfileTrial {
               Thread.sleep(forTimeInterval: 0.42)
               guard let after = observe(), let red = after.heart(), red.filled,
                     abs(red.center.y-center.y)<5, let sample = after.media(red),
-                    similar(media,sample) else { continue }
+                    (similar(media,sample) || (view.posts && after.posts)) else { continue }
               verified = after
               break
             }
@@ -285,11 +287,11 @@ enum ProfileTrial {
           }
         }
         // Keep the feed open. Move the next author row just below the navigation bar.
-        let target: CGFloat = 170
+        let target: CGFloat = 145
         if let next = confirmed.authors.first(where: { $0 > heart.center.y+45 }) {
           guard move(next-target, in:confirmed) else { return result("blocked") }
         } else {
-          let step = max(150,heart.center.y-185)
+          let step = max(150,heart.center.y-95)
           guard move(step, in:confirmed) else { return result("noNextAuthor") }
         }
       }
@@ -297,7 +299,7 @@ enum ProfileTrial {
     }
     if let progress = currentFeed {
       guard progress.checked >= 0, progress.checked < task.count, progress.liked >= 0, progress.liked <= progress.checked,
-            let feed = capture(feed:true), feed.posts, feed.names.contains(where: { $0.midY < 110 && abs($0.midX - 195) < 36 })
+            let feed = capture(feed:true), feed.posts, feed.heart() != nil
       else { return result("wrongFeed") }
       checked = progress.checked
       liked = progress.liked
@@ -419,7 +421,7 @@ private struct ProfileImage {
   let pixels: [UInt8]
   let names: [CGRect]
   let posts: Bool
-  init?(_ image: CGImage, handle: String) {
+  init?(_ image: CGImage, handle: String, inFeed: Bool = false) {
     let height = 390 * image.height / max(image.width, 1)
     guard (650...960).contains(height) else { return nil }
     var bytes = [UInt8](repeating: 0, count: height * 390 * 4)
@@ -452,9 +454,21 @@ private struct ProfileImage {
       let rect = CGRect(x: b.minX * 390, y: (1-b.maxY) * regionHeight,
                         width: b.width * 390, height: b.height * regionHeight)
       if text == "posts", rect.midY < 110 { post = true }
-      if token == handle || token == "@"+handle { titles.append(rect) }
+      if inFeed, (45...65).contains(rect.minX), rect.midY > 95, text.contains(" and ") {
+          titles.append(rect)
+      }
+      if token == handle || token == "@"+handle {
+        if (95...210).contains(rect.minX), rect.midY > 105 {
+          titles.append(CGRect(x:50,y:rect.minY,width:rect.width,height:rect.height))
+        } else { titles.append(rect) }
+      }
+      else if rect.midY > 94, rect.midY < CGFloat(height)-30,
+              text.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "_" && $0 != "." }).contains(Substring(handle)),
+              (text.contains("and ") || (95...210).contains(rect.minX) && token == handle) {
+        titles.append(CGRect(x:50,y:rect.minY,width:rect.width,height:rect.height))
+      }
     }
-    guard !titles.isEmpty else {
+    guard !titles.isEmpty || (inFeed && post) else {
       let sample = stride(from: 0, to: bytes.count, by: 100).map { Int(bytes[$0]) }
       print("Profile video: lines=\(request.results?.count ?? 0) range=\((sample.max() ?? 0)-(sample.min() ?? 0)) unmatched")
       return nil
@@ -549,13 +563,13 @@ private struct ProfileImage {
     names.filter { (43...67).contains($0.minX) && $0.midY > 92 }.map(\.midY).sorted()
   }
   func media(_ heart: Heart) -> [Int]? {
-    guard let y = authors.first, heart.center.y-y >= 300 else { return nil }
+    let y = authors.first(where: { heart.center.y-$0 >= 300 }) ?? 92
     return signature(CGRect(x:0,y:y+25,width:390,height:heart.center.y-y-51))
   }
   func heart() -> Heart? {
-    guard let author = authors.first, Int(author)+295 < h-29 else { return nil }
+    guard posts || !authors.isEmpty else { return nil }
     var candidates = [Heart]()
-    for y in (Int(author)+295)..<(h-29) {
+    for y in 335..<(h-29) {
       for x in 20...29 {
         let background = light(x-15,y)
         guard background < 36 || background > 224 else { continue }
