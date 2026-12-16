@@ -137,7 +137,7 @@ struct LabView: View {
               .font(.footnote)
           }.disabled(run == nil)
         }
-      }.navigationTitle("Developer")
+      }.navigationTitle("Phone")
     }.onAppear {
       if let command = request, run?.pending == nil { propose(.device(command)) }
       request = nil

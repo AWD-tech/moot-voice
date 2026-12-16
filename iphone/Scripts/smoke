@@ -2,8 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 sdk=$(xcrun --sdk macosx --show-sdk-path)
-extra=()
-if [[ "${1:-}" == developer ]]; then extra=(-D MOOT_DEVELOPER Lab/*.swift Developer/*.swift); fi
+extra=(Lab/*.swift Developer/*.swift)
 mkdir -p ../.build/smoke-home
 out="../.build/smoke-${1:-mobile}"
 xcrun --sdk macosx swiftc -sdk "$sdk" -target arm64-apple-ios18.0-macabi -swift-version 5 -parse-as-library -j 2 \

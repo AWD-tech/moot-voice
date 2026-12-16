@@ -100,7 +100,10 @@ import SwiftUI
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.requiresOnDeviceRecognition = true
         req.shouldReportPartialResults = true
-        req.contextualStrings = ["Moot", "read my note", "list tasks", "read screenshot", "stop"]
+        req.contextualStrings = [
+          "Moot", "read my note", "list tasks", "read screenshot", "stop", "run once", "cancel",
+          "run shortcut", "walking directions",
+        ]
         request = req
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)

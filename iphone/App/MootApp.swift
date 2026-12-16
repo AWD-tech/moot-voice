@@ -50,10 +50,13 @@ struct Root: View {
         .tabItem { Label("Work", systemImage: "checklist") }.tag(1)
       NavigationStack { MacPairingView().navigationTitle("Pair a Mac") }
         .tabItem { Label("Mac", systemImage: "laptopcomputer") }.tag(2)
-      #if MOOT_DEVELOPER
-        LabView(request: $model.deviceRequest).tabItem { Label("Developer", systemImage: "hammer") }
-          .tag(3)
-      #endif
+      Group {
+        if model.supervised {
+          LabView(request: $model.deviceRequest)
+        } else {
+          ControlView(model: model)
+        }
+      }.tabItem { Label("Phone", systemImage: "iphone") }.tag(3)
     }
     .onChange(of: model.selected) { _, value in if value != 0 { model.cancel() } }
     .onChange(of: scene) { _, value in
@@ -62,9 +65,7 @@ struct Root: View {
       if value != .active && model.offer != nil { model.cancel() }
     }
     .onAppear {
-      #if MOOT_DEVELOPER
-        if ProcessInfo.processInfo.arguments.contains("-supervisedSession") { model.selected = 3 }
-      #endif
+      if model.supervised { model.selected = 3 }
       shortcut()
     }
     .onReceive(NotificationCenter.default.publisher(for: ShortcutInbox.opened)) { _ in shortcut() }
@@ -80,6 +81,15 @@ struct Root: View {
     .sheet(item: $model.sheet) { item in
       switch item {
       case .share(let text): ShareSheet(text: text)
+      case .draft(.message, let text):
+        MessageDraft(bodyText: text, done: model.finishEditor).interactiveDismissDisabled()
+      case .draft(.email, let text):
+        EmailDraft(bodyText: text, done: model.finishEditor).interactiveDismissDisabled()
+      case .draft(.event, let title):
+        EventSheet(title: title) { result in
+          model.finishEditor(
+            result == .saved ? "Calendar reported a save." : "Calendar draft closed.")
+        }.interactiveDismissDisabled()
       case .event:
         EventSheet { result in
           model.sheet = nil
@@ -97,6 +107,7 @@ struct Root: View {
         }.navigationTitle(item.action.title).navigationBarTitleDisplayMode(.inline)
           .safeAreaInset(edge: .bottom) {
             VStack {
+              SpeakDecision(model: model, item: item)
               Button(item.action.title) { model.confirm(item.id) }
                 .buttonStyle(.borderedProminent).controlSize(.large)
               Button("Cancel", role: .cancel) {
@@ -194,6 +205,7 @@ struct Home: View {
         } else if !voice.listening && !model.busy {
           VStack(spacing: 6) {
             suggestion("Choose a screenshot", icon: "photo") { model.choose() }
+            suggestion("Phone actions", icon: "iphone") { model.selected = 3 }
             suggestion("Add a task", icon: "plus.circle") {
               model.input = "Add task "
               keyboard = true
@@ -338,6 +350,10 @@ struct Preferences: View {
         Section("Voice") {
           Toggle("Speak replies", isOn: model.$aloud)
           Toggle("Button sounds", isOn: $sounds)
+          Toggle("Listen for confirmation", isOn: model.$voiceReview)
+          Text(
+            "After a spoken request, listen again for “Run once” or “Cancel”. Nearby voices can also respond."
+          ).font(.footnote)
           Slider(value: model.$speed, in: 0.3...0.62, step: 0.01) { Text("Speech rate") }
             .accessibilityLabel("Speech rate")
         }
@@ -362,7 +378,7 @@ struct Preferences: View {
           ) { Text($0) }
         }
         Text(
-          "Speech requires an installed on-device language. Tap the microphone to interrupt a spoken reply. To control other apps, use Voice Control."
+          "Speech requires an installed on-device language. Tap the microphone to interrupt a spoken reply. See Phone for app actions and your shortcuts."
         )
       }.navigationTitle("Settings").toolbar { Button("Done") { dismiss() } }
     }
@@ -377,6 +393,7 @@ struct ShareSheet: UIViewControllerRepresentable {
   func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 struct EventSheet: UIViewControllerRepresentable {
+  var title: String? = nil
   let completion: (EKEventEditViewAction) -> Void
   final class Delegate: NSObject, EKEventEditViewDelegate {
     var callback: (EKEventEditViewAction) -> Void
@@ -388,7 +405,13 @@ struct EventSheet: UIViewControllerRepresentable {
   func makeCoordinator() -> Delegate { Delegate(completion) }
   func makeUIViewController(context: Context) -> EKEventEditViewController {
     let editor = EKEventEditViewController()
-    editor.eventStore = EKEventStore()
+    let store = EKEventStore()
+    editor.eventStore = store
+    if let title {
+      let event = EKEvent(eventStore: store)
+      event.title = title
+      editor.event = event
+    }
     editor.editViewDelegate = context.coordinator
     return editor
   }

@@ -1,16 +1,44 @@
 import FoundationModels
+import MessageUI
 import PhotosUI
 import SwiftUI
 
 @MainActor final class Assistant: ObservableObject {
   private let phone = PhoneActions()
-  #if MOOT_DEVELOPER
-    @Published var deviceRequest: DeviceCommand?
-  #endif
+  @Published var deviceRequest: DeviceCommand?
   func callback(_ url: URL) {
     guard let status = phone.handle(url), !busy, offer == nil, sheet == nil else { return }
     reply(status, read: false)
   }
+  @Published private(set) var bindings: [ShortcutBinding] = []
+  func canAdd(phrase: String, name: String) -> Bool {
+    guard let candidate = ShortcutBinding(phrase: phrase, name: name), bindings.count < 64 else {
+      return false
+    }
+    return !bindings.contains(where: { $0.phrase == candidate.phrase })
+  }
+  func addBinding(phrase: String, name: String) -> Bool {
+    guard canAdd(phrase: phrase, name: name), let item = ShortcutBinding(phrase: phrase, name: name)
+    else { return false }
+    cancel()
+    bindings.append(item)
+    save()
+    return true
+  }
+  func removeBindings(_ offsets: IndexSet) {
+    cancel()
+    bindings.remove(atOffsets: offsets)
+    save()
+  }
+  var supervised: Bool {
+    let args = ProcessInfo.processInfo.arguments
+    guard let i = args.firstIndex(of: "-supervisedSession"), i + 1 < args.count else {
+      return false
+    }
+    return UUID(uuidString: args[i + 1]) != nil
+  }
+  private(set) var spokenReview: UUID?
+  @AppStorage("voiceReview") var voiceReview = false
   @Published var input = ""
   @Published var answer = "How can I help?"
   @Published var request = ""
@@ -34,6 +62,7 @@ import SwiftUI
   enum Prompt: Identifiable {
     case share(String)
     case event
+    case draft(PhoneCommand.Draft, String)
     var id: Int {
       if case .event = self { return 1 }
       return 0
@@ -52,6 +81,7 @@ import SwiftUI
   private struct Save: Codable {
     var board: Board
     var note: String
+    var bindings: [ShortcutBinding]?
   }
   private var file: URL { URL.applicationSupportDirectory.appending(path: "MootWork.json") }
   private let persist: Bool
@@ -63,9 +93,14 @@ import SwiftUI
         board = state.board
         board.restore()
         note = state.note
+        bindings = state.bindings ?? []
       } catch { saveWarning = true }
     }
-    voice.onText = { [weak self] text in self?.send(text) }
+    voice.onText = { [weak self] text in
+      guard let self else { return }
+      self.send(text)
+      if self.voiceReview { self.spokenReview = self.offer?.id }
+    }
   }
   func save() {
     revision = UUID()
@@ -73,7 +108,7 @@ import SwiftUI
     do {
       try FileManager.default.createDirectory(
         at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-      let data = try JSONEncoder().encode(Save(board: board, note: note))
+      let data = try JSONEncoder().encode(Save(board: board, note: note, bindings: bindings))
       try data.write(to: file, options: [.atomic, .completeFileProtection])
     } catch { saveWarning = true }
   }
@@ -91,6 +126,7 @@ import SwiftUI
     busy = false
     offer = nil
     approvedSheet = nil
+    spokenReview = nil
   }
   func clearImage() {
     expiry?.cancel()
@@ -139,6 +175,14 @@ import SwiftUI
       reply("Use a shorter request.")
       return
     }
+    if Request.parse(text) != .stop, let binding = ShortcutBinding.resolve(text, in: bindings) {
+      review(.phone(binding))
+      return
+    }
+    if let route = PhoneCommand.parse(text) {
+      review(.destination(route))
+      return
+    }
     if let action = PhoneAction.parse(text) {
       review(.phone(action))
       return
@@ -150,19 +194,17 @@ import SwiftUI
       reply("Use a named shortcut or an undated reminder. I haven’t run anything.")
       return
     }
-    #if MOOT_DEVELOPER
-      if let action = DeviceCommand.parse(text) {
-        if ProcessInfo.processInfo.arguments.contains("-supervisedSession") {
-          deviceRequest = action
-          selected = 3
-        } else {
-          reply(
-            "This command needs a supervised session. Use the MootSupervised scheme in Xcode, or run a named shortcut."
-          )
-        }
-        return
+    if let action = DeviceCommand.parse(text) {
+      if supervised {
+        deviceRequest = action
+        selected = 3
+      } else {
+        reply(
+          "This needs a supervised session. You can also link this phrase to a shortcut in Phone."
+        )
       }
-    #endif
+      return
+    }
     let command = Request.parse(text)
     switch command {
     case .stop:
@@ -255,7 +297,7 @@ import SwiftUI
       }
       answerFromImage = true
     case .guidance:
-      reply("I can’t do that directly. Use iPhone Voice Control for taps or a supported shortcut.")
+      reply("Use Voice Control for taps, or link this phrase to a shortcut in Phone.")
     case .conversation(let question): converse(question)
     }
   }
@@ -270,6 +312,32 @@ import SwiftUI
     }
     voice.cue(.confirm)
     switch action {
+    case .destination(let destination):
+      if case .draft(let kind, let text) = destination {
+        if kind == .message && !MFMessageComposeViewController.canSendText() {
+          reply("Messages is unavailable on this device.")
+          return
+        }
+        if kind == .email && !MFMailComposeViewController.canSendMail() {
+          reply("Mail needs a configured account.")
+          return
+        }
+        approvedSheet = .draft(kind, text)
+        reply("Review the draft in the editor.", read: false)
+        return
+      }
+      guard let url = destination.url, UIApplication.shared.applicationState == .active else {
+        reply("Couldn’t open this request.")
+        return
+      }
+      let activeID = generation
+      UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+        guard let self, self.generation == activeID else { return }
+        self.reply(
+          opened
+            ? "iOS accepted the request. Check the destination."
+            : "iOS couldn’t open the destination.", read: false)
+      }
     case .phone(let action):
       let activeID = generation
       let reviewedRevision = revision
@@ -310,6 +378,10 @@ import SwiftUI
         self.reply(ok ? "Search opened. Check the results." : "Maps didn’t open.", read: false)
       }
     }
+  }
+  func finishEditor(_ status: String) {
+    sheet = nil
+    reply(status, read: false)
   }
   func choose() {
     cancel()

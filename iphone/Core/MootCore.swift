@@ -130,12 +130,14 @@ struct Snapshot: Equatable {
 
 enum External: Equatable {
   case phone(PhoneAction)
+  case destination(PhoneCommand)
   case share(String)
   case maps(String)
   case event
   case replace(String)
   var title: String {
     switch self {
+    case .destination(let action): action.title
     case .phone(let action): action.title
     case .share: "Open the share sheet for this note?"
     case .event: "Open a new calendar draft?"
@@ -145,6 +147,7 @@ enum External: Equatable {
   }
   var detail: String {
     switch self {
+    case .destination(let action): action.detail
     case .phone(let action): action.detail
     case .share(let value), .maps(let value), .replace(let value): value
     case .event: "Review and save it in the calendar editor."

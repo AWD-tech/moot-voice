@@ -1,6 +1,6 @@
 # Moot
 
-For iPhone, see [Moot Developer and Moot Mobile](iphone/README.md) for the Xcode project, supported actions and test results.
+For iPhone, see [Moot for iPhone](iphone/README.md) for the Xcode project, supported actions and test results.
 
 Moot is a floating voice assistant for Apple silicon Macs. Ask about the front window, draw over a control, or review a sequence of desktop actions before running it. Tap the microphone once to talk. Speak over a reply to interrupt it.
 

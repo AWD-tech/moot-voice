@@ -9,52 +9,42 @@
 /* Begin PBXBuildFile section */
 		0006DFA2BC0B4BF2A3F33919 /* Voice.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB5EBC9A9F01BDDA74B31250 /* Voice.swift */; };
 		079002C587F1209E9DD70736 /* ReadImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9516A74C252C3EA1049C3EA2 /* ReadImage.swift */; };
-		098B7C61B9C5E8B1A831796E /* PhoneIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A06F77FAEA8853B57026C002 /* PhoneIntents.swift */; };
-		0C0D559B12289F8448B8A591 /* PhoneAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC9ED043B3A1B541F09957E0 /* PhoneAction.swift */; };
-		0C9C64B7F286532B6FAAE47C /* MootCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 572A776F68D9438F12130891 /* MootCore.swift */; };
-		2588574B7F2C96E03573E468 /* LabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE5B578F11596ED79578470B /* LabView.swift */; };
+		1D78A987865034C915BB2D87 /* LabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE5B578F11596ED79578470B /* LabView.swift */; };
 		2D0E3DE52EC4615627971AE1 /* Assistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF9ED484B56BEAE1D6F95AA0 /* Assistant.swift */; };
 		391646F1B694B24109F6B03E /* DeviceCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4C7D0C2B7AEBEC9F8F2A7B /* DeviceCommand.swift */; };
 		3D3BAD6DD927FCD8173A219A /* moot.icon in Resources */ = {isa = PBXBuildFile; fileRef = 7B9E2D46B343C86C27D96B3E /* moot.icon */; };
 		44C276CF300D9A2CD9B5F292 /* Pad.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9129A6B3F2533C64A1BE125 /* Pad.swift */; };
-		4775144E76136FFE2F664E3B /* MootApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A4BBAED0938B8D3E6B0CBEF /* MootApp.swift */; };
 		635ACB7CAC5836E35E382C4C /* MacPairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4BECD1F784AF222D1E97075 /* MacPairingView.swift */; };
-		694702E00B91254CAF15920B /* MacPairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4BECD1F784AF222D1E97075 /* MacPairingView.swift */; };
-		6D6DB0716A3E1C77D43DA62A /* ReadImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9516A74C252C3EA1049C3EA2 /* ReadImage.swift */; };
+		6786C7C08BDC734548F1096A /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AEECBDFD48366EB54D6018B /* Session.swift */; };
+		6E090516D224B23C2AE63B3E /* PhoneCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92D25ACC26723E7E733CF51 /* PhoneCommand.swift */; };
 		6EC2896E622870B65DAE39C8 /* PhoneIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A06F77FAEA8853B57026C002 /* PhoneIntents.swift */; };
-		78D3140F80FDD25C9FFD1BF3 /* PhoneActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0CDEA2216B6751E192C27EF /* PhoneActions.swift */; };
-		79A06CC130ABC10041B88ED3 /* InteractionSounds.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBF154F9F4587A410C1452AD /* InteractionSounds.swift */; };
 		7C8B06B7AFE5C69C8AB1075F /* MootDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92661ECF756962AB70DFB5B1 /* MootDriver.swift */; };
-		7C99548833288447E8941435 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AEECBDFD48366EB54D6018B /* Session.swift */; };
+		8798C28D5093994AEAE9EE2D /* DeviceCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4C7D0C2B7AEBEC9F8F2A7B /* DeviceCommand.swift */; };
 		883D13A2A2B3AC2BFAC35827 /* PhoneActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0CDEA2216B6751E192C27EF /* PhoneActions.swift */; };
 		9E29389EA45B871CAEC98E7D /* MootCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 572A776F68D9438F12130891 /* MootCore.swift */; };
 		A0007B17CA2091CD977A6C74 /* InteractionSounds.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBF154F9F4587A410C1452AD /* InteractionSounds.swift */; };
-		B0E10EC2F074FA54C5D6A15F /* Assistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF9ED484B56BEAE1D6F95AA0 /* Assistant.swift */; };
-		B39B3F3894FC2C236DCAF7E3 /* DeviceCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4C7D0C2B7AEBEC9F8F2A7B /* DeviceCommand.swift */; };
-		B5601C235485FD65B0675433 /* MacPairingLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BCAAFCD1FDD4E2293789DF9 /* MacPairingLink.swift */; };
 		C0F94359401038791E8E35BE /* MootApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A4BBAED0938B8D3E6B0CBEF /* MootApp.swift */; };
-		CF3ADA28085DB078C42E0415 /* PairingSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D41DE4087421F092B6FA789 /* PairingSession.swift */; };
 		D7AF38AFA7F345170D3FDBBE /* PairingSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D41DE4087421F092B6FA789 /* PairingSession.swift */; };
 		D901199FC4D5828085A65524 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AEECBDFD48366EB54D6018B /* Session.swift */; };
 		DBAC077CAB42E1CE7054551A /* PhoneAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC9ED043B3A1B541F09957E0 /* PhoneAction.swift */; };
-		EA97CF3979BB38F02F2052B1 /* moot.icon in Resources */ = {isa = PBXBuildFile; fileRef = 7B9E2D46B343C86C27D96B3E /* moot.icon */; };
 		EB927895B3A5C5ADAEAF2469 /* MacPairingLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BCAAFCD1FDD4E2293789DF9 /* MacPairingLink.swift */; };
-		F309C1606AB4C446BA3C0EA2 /* Voice.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB5EBC9A9F01BDDA74B31250 /* Voice.swift */; };
+		EC7C4BB4DA7C1F6285654A8D /* ControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D523E98AC0B2AF9F48BC289 /* ControlView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
-		B1CF6F25397A497496A133E4 /* PBXContainerItemProxy */ = {
+		EA077F7D22A65090FABC3E25 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = B2A4BDDF9F4E0BE6F551658A /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = 6C2FD1947B146D812D313212;
-			remoteInfo = MootDeveloper;
+			remoteGlobalIDString = 1BAF1E08CC3534DFE1F14ECF;
+			remoteInfo = MootMobile;
 		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		18C346D2DF2146CB5BB93EB9 /* MootMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MootMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		19C7B04F94E82DE71B6C5558 /* MootPad.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MootPad.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2D523E98AC0B2AF9F48BC289 /* ControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlView.swift; sourceTree = "<group>"; };
 		572A776F68D9438F12130891 /* MootCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MootCore.swift; sourceTree = "<group>"; };
 		5AEECBDFD48366EB54D6018B /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		5BCAAFCD1FDD4E2293789DF9 /* MacPairingLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPairingLink.swift; sourceTree = "<group>"; };
@@ -72,7 +62,7 @@
 		BB5EBC9A9F01BDDA74B31250 /* Voice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
 		DC4C7D0C2B7AEBEC9F8F2A7B /* DeviceCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceCommand.swift; sourceTree = "<group>"; };
 		DC9ED043B3A1B541F09957E0 /* PhoneAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneAction.swift; sourceTree = "<group>"; };
-		F00B328AD4E61B5C18536464 /* MootDeveloper.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MootDeveloper.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E92D25ACC26723E7E733CF51 /* PhoneCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneCommand.swift; sourceTree = "<group>"; };
 		FBF154F9F4587A410C1452AD /* InteractionSounds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InteractionSounds.swift; sourceTree = "<group>"; };
 		FF9ED484B56BEAE1D6F95AA0 /* Assistant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Assistant.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -83,6 +73,7 @@
 			children = (
 				572A776F68D9438F12130891 /* MootCore.swift */,
 				DC9ED043B3A1B541F09957E0 /* PhoneAction.swift */,
+				E92D25ACC26723E7E733CF51 /* PhoneCommand.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -156,7 +147,6 @@
 		F01CD9F542FA67D7BD2F1336 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				F00B328AD4E61B5C18536464 /* MootDeveloper.app */,
 				6D9764D4DCF0EEE67888F8E8 /* MootDriver.xctest */,
 				18C346D2DF2146CB5BB93EB9 /* MootMobile.app */,
 				19C7B04F94E82DE71B6C5558 /* MootPad.app */,
@@ -168,6 +158,7 @@
 			isa = PBXGroup;
 			children = (
 				FF9ED484B56BEAE1D6F95AA0 /* Assistant.swift */,
+				2D523E98AC0B2AF9F48BC289 /* ControlView.swift */,
 				6A4BBAED0938B8D3E6B0CBEF /* MootApp.swift */,
 				A0CDEA2216B6751E192C27EF /* PhoneActions.swift */,
 				A06F77FAEA8853B57026C002 /* PhoneIntents.swift */,
@@ -208,24 +199,6 @@
 			productReference = 18C346D2DF2146CB5BB93EB9 /* MootMobile.app */;
 			productType = "com.apple.product-type.application";
 		};
-		6C2FD1947B146D812D313212 /* MootDeveloper */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = E87C03CBC4071A16515D27FB /* Build configuration list for PBXNativeTarget "MootDeveloper" */;
-			buildPhases = (
-				BB6EBF86CCD9FE199270B8BF /* Sources */,
-				59FD1BFBE675651895B384EC /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-			);
-			name = MootDeveloper;
-			packageProductDependencies = (
-			);
-			productName = MootDeveloper;
-			productReference = F00B328AD4E61B5C18536464 /* MootDeveloper.app */;
-			productType = "com.apple.product-type.application";
-		};
 		C483FC0343B753C7138694BD /* MootPad */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 11E712CCB1F3486628CF69AA /* Build configuration list for PBXNativeTarget "MootPad" */;
@@ -252,7 +225,7 @@
 			buildRules = (
 			);
 			dependencies = (
-				FD9ACD92F1C2647AF8BCAE62 /* PBXTargetDependency */,
+				C6000983F3BE63F5DB2110B7 /* PBXTargetDependency */,
 			);
 			name = MootDriver;
 			packageProductDependencies = (
@@ -273,15 +246,12 @@
 					1BAF1E08CC3534DFE1F14ECF = {
 						ProvisioningStyle = Automatic;
 					};
-					6C2FD1947B146D812D313212 = {
-						ProvisioningStyle = Automatic;
-					};
 					C483FC0343B753C7138694BD = {
 						ProvisioningStyle = Automatic;
 					};
 					CC0B35CE8A5DE01EC6BD9C62 = {
 						ProvisioningStyle = Automatic;
-						TestTargetID = 6C2FD1947B146D812D313212;
+						TestTargetID = 1BAF1E08CC3534DFE1F14ECF;
 					};
 				};
 			};
@@ -300,7 +270,6 @@
 			projectRoot = "";
 			targets = (
 				1BAF1E08CC3534DFE1F14ECF /* MootMobile */,
-				6C2FD1947B146D812D313212 /* MootDeveloper */,
 				C483FC0343B753C7138694BD /* MootPad */,
 				CC0B35CE8A5DE01EC6BD9C62 /* MootDriver */,
 			);
@@ -313,14 +282,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				3D3BAD6DD927FCD8173A219A /* moot.icon in Resources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		59FD1BFBE675651895B384EC /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				EA97CF3979BB38F02F2052B1 /* moot.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -342,7 +303,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				2D0E3DE52EC4615627971AE1 /* Assistant.swift in Sources */,
+				EC7C4BB4DA7C1F6285654A8D /* ControlView.swift in Sources */,
+				8798C28D5093994AEAE9EE2D /* DeviceCommand.swift in Sources */,
 				A0007B17CA2091CD977A6C74 /* InteractionSounds.swift in Sources */,
+				1D78A987865034C915BB2D87 /* LabView.swift in Sources */,
 				EB927895B3A5C5ADAEAF2469 /* MacPairingLink.swift in Sources */,
 				635ACB7CAC5836E35E382C4C /* MacPairingView.swift in Sources */,
 				C0F94359401038791E8E35BE /* MootApp.swift in Sources */,
@@ -350,8 +314,10 @@
 				D7AF38AFA7F345170D3FDBBE /* PairingSession.swift in Sources */,
 				DBAC077CAB42E1CE7054551A /* PhoneAction.swift in Sources */,
 				883D13A2A2B3AC2BFAC35827 /* PhoneActions.swift in Sources */,
+				6E090516D224B23C2AE63B3E /* PhoneCommand.swift in Sources */,
 				6EC2896E622870B65DAE39C8 /* PhoneIntents.swift in Sources */,
 				079002C587F1209E9DD70736 /* ReadImage.swift in Sources */,
+				6786C7C08BDC734548F1096A /* Session.swift in Sources */,
 				0006DFA2BC0B4BF2A3F33919 /* Voice.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -364,58 +330,17 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		BB6EBF86CCD9FE199270B8BF /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				B0E10EC2F074FA54C5D6A15F /* Assistant.swift in Sources */,
-				B39B3F3894FC2C236DCAF7E3 /* DeviceCommand.swift in Sources */,
-				79A06CC130ABC10041B88ED3 /* InteractionSounds.swift in Sources */,
-				2588574B7F2C96E03573E468 /* LabView.swift in Sources */,
-				B5601C235485FD65B0675433 /* MacPairingLink.swift in Sources */,
-				694702E00B91254CAF15920B /* MacPairingView.swift in Sources */,
-				4775144E76136FFE2F664E3B /* MootApp.swift in Sources */,
-				0C9C64B7F286532B6FAAE47C /* MootCore.swift in Sources */,
-				CF3ADA28085DB078C42E0415 /* PairingSession.swift in Sources */,
-				0C0D559B12289F8448B8A591 /* PhoneAction.swift in Sources */,
-				78D3140F80FDD25C9FFD1BF3 /* PhoneActions.swift in Sources */,
-				098B7C61B9C5E8B1A831796E /* PhoneIntents.swift in Sources */,
-				6D6DB0716A3E1C77D43DA62A /* ReadImage.swift in Sources */,
-				7C99548833288447E8941435 /* Session.swift in Sources */,
-				F309C1606AB4C446BA3C0EA2 /* Voice.swift in Sources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		FD9ACD92F1C2647AF8BCAE62 /* PBXTargetDependency */ = {
+		C6000983F3BE63F5DB2110B7 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = 6C2FD1947B146D812D313212 /* MootDeveloper */;
-			targetProxy = B1CF6F25397A497496A133E4 /* PBXContainerItemProxy */;
+			target = 1BAF1E08CC3534DFE1F14ECF /* MootMobile */;
+			targetProxy = EA077F7D22A65090FABC3E25 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
-		16DB786FC9BBE8DBDEC728AD /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = moot;
-				CODE_SIGN_IDENTITY = "iPhone Developer";
-				INFOPLIST_FILE = Config/MootDeveloper.plist;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
-				MOOT_CALLBACK = "moot-developer";
-				MOOT_DISPLAY_NAME = "Moot Developer";
-				PRODUCT_BUNDLE_IDENTIFIER = org.mootvoice.developer;
-				SDKROOT = iphoneos;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) MOOT_DEVELOPER";
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
 		1ACB273DE7397CF831082C66 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -428,7 +353,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.mootvoice.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = MootDeveloper;
+				TEST_TARGET_NAME = MootMobile;
 			};
 			name = Debug;
 		};
@@ -483,7 +408,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -545,7 +470,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.mootvoice.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = MootDeveloper;
+				TEST_TARGET_NAME = MootMobile;
 			};
 			name = Release;
 		};
@@ -563,25 +488,6 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = org.mootvoice.labpad;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		9022AEC99E9BDE25373CE634 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = moot;
-				CODE_SIGN_IDENTITY = "iPhone Developer";
-				INFOPLIST_FILE = Config/MootDeveloper.plist;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
-				MOOT_CALLBACK = "moot-developer";
-				MOOT_DISPLAY_NAME = "Moot Developer";
-				PRODUCT_BUNDLE_IDENTIFIER = org.mootvoice.developer;
-				SDKROOT = iphoneos;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) MOOT_DEVELOPER";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -661,7 +567,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -711,15 +617,6 @@
 			buildConfigurations = (
 				1ACB273DE7397CF831082C66 /* Debug */,
 				77D5E8A42FBD9F89B86CE16D /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Debug;
-		};
-		E87C03CBC4071A16515D27FB /* Build configuration list for PBXNativeTarget "MootDeveloper" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				9022AEC99E9BDE25373CE634 /* Debug */,
-				16DB786FC9BBE8DBDEC728AD /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

@@ -26,11 +26,9 @@ import UIKit
           model.selected = 1
           try? await Task.sleep(for: .milliseconds(450))
           render("work")
-          #if MOOT_DEVELOPER
-            model.selected = 3
-            try? await Task.sleep(for: .milliseconds(450))
-            render("developer")
-          #endif
+          model.selected = 3
+          try? await Task.sleep(for: .milliseconds(450))
+          render("developer")
           exit(0)
         }
     }

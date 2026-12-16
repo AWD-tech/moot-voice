@@ -12,7 +12,10 @@ import UIKit
     ticket = nil
     let id = UUID()
     run = id
-    guard action.valid else { report("Check the name and text, then try again."); return }
+    guard action.valid else {
+      report("Check the name and text, then try again.")
+      return
+    }
     switch action {
     case .reminder(let title):
       let started = Date()
@@ -26,7 +29,8 @@ import UIKit
             report("Reminders access is off. Nothing was added.")
             return
           }
-          guard let list = store.defaultCalendarForNewReminders(), list.allowsContentModifications else {
+          guard let list = store.defaultCalendarForNewReminders(), list.allowsContentModifications
+          else {
             report("Choose a writable default list in Reminders first.")
             return
           }
@@ -56,12 +60,11 @@ import UIKit
         }
       }
     case .shortcut:
-      #if MOOT_DEVELOPER
-      let launch = ShortcutTicket(scheme: "moot-developer")
-      #else
       let launch = ShortcutTicket(scheme: "moot-mobile")
-      #endif
-      guard let url = launch.launchURL(for: action) else { report("Check the shortcut name."); return }
+      guard let url = launch.launchURL(for: action) else {
+        report("Check the shortcut name.")
+        return
+      }
       guard active(), run == id else { return }
       ticket = launch
       UIApplication.shared.open(url, options: [:]) { [weak self] opened in

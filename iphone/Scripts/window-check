@@ -17,7 +17,7 @@ cat > "$out/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 xcrun --sdk macosx swiftc -sdk "$sdk" -target arm64-apple-ios18.0-macabi -swift-version 5 -parse-as-library -j 2 \
-    -D MOOT_SMOKE -D MOOT_DEVELOPER -Fsystem "$sdk/System/iOSSupport/System/Library/Frameworks" -I "$sdk/System/iOSSupport/usr/include" \
+    -D MOOT_SMOKE -Fsystem "$sdk/System/iOSSupport/System/Library/Frameworks" -I "$sdk/System/iOSSupport/usr/include" \
     -L "$sdk/System/iOSSupport/usr/lib" App/*.swift ../app/InteractionSounds.swift Pairing/*.swift Core/*.swift \
     Developer/*.swift Lab/*.swift Smoke/Window.swift -o "$out/Contents/MacOS/Layout"
 codesign --force --sign - --timestamp=none "$out"

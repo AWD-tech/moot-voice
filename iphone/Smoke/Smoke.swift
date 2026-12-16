@@ -10,6 +10,25 @@ import UIKit
     defaults.set(false, forKey: "interactionSounds")
     let model = Assistant(persist: false)
     model.aloud = false
+    model.voice.onText?("Draft message Leaving now")
+    precondition(model.offer?.action == .destination(.draft(.message, "Leaving now")))
+    model.cancel()
+    model.send("Draft event Team walk")
+    model.confirm(model.offer!.id)
+    model.didCloseReview()
+    guard case .draft(.event, "Team walk") = model.sheet else { fatalError("Calendar draft") }
+    model.sheet = nil
+    precondition(model.addBinding(phrase: "Head home", name: "Evening route"))
+    precondition(!model.addBinding(phrase: "Head home", name: "other"))
+    model.voice.onText?("Head home.")
+    precondition(model.offer?.action == .phone(.shortcut(name: "Evening route", input: nil)))
+    let old = model.offer!.id
+    model.removeBindings(IndexSet(integer: 0))
+    model.confirm(old)
+    precondition(model.offer == nil && model.sheet == nil)
+    model.send("Walking directions to Toronto")
+    precondition(model.offer?.action == .destination(.map("walking", "Toronto")))
+    model.cancel()
     model.send("Remind me to pack lunch")
     precondition(model.offer?.action == .phone(.reminder("pack lunch")))
     model.send("Stop")
@@ -86,14 +105,12 @@ import UIKit
     } catch ImageReader.Failure.invalid {}
     print(
       "Passed local Vision OCR, target geometry, stale-frame removal and corrupt-image rejection.")
-    #if MOOT_DEVELOPER
-      var run = LabSession(id: UUID())
-      run.propose(.check)
-      run.confirm(run.proposed!.nonce)
-      let ticket = run.pending!
-      run.receive(ticket.nonce.uuidString + "-ok")
-      precondition(run.pending == nil && run.report == "Verified in Moot Pad.")
-      print("Passed developer review protocol with synthetic receipt.")
-    #endif
+    var run = LabSession(id: UUID())
+    run.propose(.check)
+    run.confirm(run.proposed!.nonce)
+    let ticket = run.pending!
+    run.receive(ticket.nonce.uuidString + "-ok")
+    precondition(run.pending == nil && run.report == "Verified in Moot Pad.")
+    print("Passed developer review protocol with synthetic receipt.")
   }
 }

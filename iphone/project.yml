@@ -8,7 +8,7 @@ settings:
   base:
     SWIFT_VERSION: 5.0
     TARGETED_DEVICE_FAMILY: '1'
-    MARKETING_VERSION: 0.1.0
+    MARKETING_VERSION: 0.2.0
     CURRENT_PROJECT_VERSION: '1'
     GENERATE_INFOPLIST_FILE: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -50,20 +50,12 @@ targetTemplates:
 targets:
   MootMobile:
     templates: [Phone]
+    sources: [Developer,Lab]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.mootvoice.mobile
         MOOT_DISPLAY_NAME: Moot
         MOOT_CALLBACK: moot-mobile
-  MootDeveloper:
-    templates: [Phone]
-    sources: [Developer,Lab]
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.mootvoice.developer
-        MOOT_DISPLAY_NAME: Moot Developer
-        MOOT_CALLBACK: moot-developer
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) MOOT_DEVELOPER
   MootPad:
     platform: iOS
     type: application
@@ -79,20 +71,16 @@ targets:
     type: bundle.ui-testing
     sources: [Driver,Lab]
     dependencies:
-      - target: MootDeveloper
+      - target: MootMobile
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.mootvoice.tests
-        TEST_TARGET_NAME: MootDeveloper
+        TEST_TARGET_NAME: MootMobile
 schemes:
   MootMobile:
     build:
       targets:
         MootMobile: all
-  MootDeveloper:
-    build:
-      targets:
-        MootDeveloper: all
         MootPad: [test]
         MootDriver: [test]
     test:
@@ -102,7 +90,7 @@ schemes:
   MootSupervised:
     build:
       targets:
-        MootDeveloper: all
+        MootMobile: all
         MootPad: [test]
         MootDriver: [test]
     test:

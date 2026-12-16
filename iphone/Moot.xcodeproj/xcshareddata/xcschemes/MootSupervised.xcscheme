@@ -9,20 +9,6 @@
       <BuildActionEntries>
          <BuildActionEntry
             buildForTesting = "YES"
-            buildForRunning = "YES"
-            buildForProfiling = "YES"
-            buildForArchiving = "YES"
-            buildForAnalyzing = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "6C2FD1947B146D812D313212"
-               BuildableName = "MootDeveloper.app"
-               BlueprintName = "MootDeveloper"
-               ReferencedContainer = "container:Moot.xcodeproj">
-            </BuildableReference>
-         </BuildActionEntry>
-         <BuildActionEntry
-            buildForTesting = "YES"
             buildForRunning = "NO"
             buildForProfiling = "NO"
             buildForArchiving = "NO"
@@ -32,6 +18,20 @@
                BlueprintIdentifier = "CC0B35CE8A5DE01EC6BD9C62"
                BuildableName = "MootDriver.xctest"
                BlueprintName = "MootDriver"
+               ReferencedContainer = "container:Moot.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "1BAF1E08CC3534DFE1F14ECF"
+               BuildableName = "MootMobile.app"
+               BlueprintName = "MootMobile"
                ReferencedContainer = "container:Moot.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -60,9 +60,9 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "6C2FD1947B146D812D313212"
-            BuildableName = "MootDeveloper.app"
-            BlueprintName = "MootDeveloper"
+            BlueprintIdentifier = "1BAF1E08CC3534DFE1F14ECF"
+            BuildableName = "MootMobile.app"
+            BlueprintName = "MootMobile"
             ReferencedContainer = "container:Moot.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
@@ -109,9 +109,9 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "6C2FD1947B146D812D313212"
-            BuildableName = "MootDeveloper.app"
-            BlueprintName = "MootDeveloper"
+            BlueprintIdentifier = "1BAF1E08CC3534DFE1F14ECF"
+            BuildableName = "MootMobile.app"
+            BlueprintName = "MootMobile"
             ReferencedContainer = "container:Moot.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
@@ -126,9 +126,9 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "6C2FD1947B146D812D313212"
-            BuildableName = "MootDeveloper.app"
-            BlueprintName = "MootDeveloper"
+            BlueprintIdentifier = "1BAF1E08CC3534DFE1F14ECF"
+            BuildableName = "MootMobile.app"
+            BlueprintName = "MootMobile"
             ReferencedContainer = "container:Moot.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
