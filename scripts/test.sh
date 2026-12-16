@@ -15,7 +15,7 @@ swiftc -swift-version 5 app/Theme.swift app/Diagram.swift app/Overlay.swift test
 .build/InkTests
 swiftc -swift-version 5 app/Diagram.swift tests/DiagramTests.swift -o .build/DiagramTests
 .build/DiagramTests
-"$py" -m unittest test_live_fixes test_sequences test_steps.CommandTests test_listening test_screen_routing test_followups test_handsfree \
+"$py" -m unittest test_live_fixes test_sequences test_steps.CommandTests test_listening test_playback_guard test_window_close test_screen_routing test_followups test_handsfree \
   test_arc_reasoning test_settings_pages test_link_actions test_triggers test_handoff test_control_numbers test_handsfree_nav test_snap_rules test_snaps test_ink_target test_woof_profiles test_diagram test_key_actions test_task_board test_control_dialog test_plan_session test_voice_stream test_control_memory test_app_names test_grounding test_observations test_effects test_sequence_voice test_sequences_catalog test_menu_actions test_skill_catalog test_skill_voice test_voice_tools
 (
   cd .build

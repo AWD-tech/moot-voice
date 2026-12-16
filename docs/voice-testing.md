@@ -15,6 +15,14 @@ The timed check replays four phrases, one silent sample and one keyboard sample 
 
 The button check compiles the app’s actual tone generator. It tests each tone alone at three gain levels and several input packet sizes, then mixes the same sounds with synthesized “Stop” requests. The test uses audio buffers directly and leaves speakers and microphone off.
 
+## Playback and interruption
+
+Run `bash scripts/test.sh` for the playback guard, live captions and close-window regressions. The worker speech test feeds the original synthesized reply back into the listener, injects a spoken Stop, and checks that the pending action cannot be confirmed afterwards. The guard tests also simulate incorrect transcriptions, a stale stop, an echoed confirmation and a mic toggle during playback.
+
+For a manual check, enable the mic, select **Preview voice** and keep quiet until Listening returns. Verify that the complete sentence plays once and no new prompt appears. Repeat while saying **Stop**. Wait for Listening before starting another request. Ordinary speech is discarded during playback and the following 300 milliseconds. Do not rely on an interruption to undo a completed action.
+
+In local testing, three simulated room echoes of Juno saying “System Settings is in front” used delays of 30, 120 and 240 milliseconds with different gains and playback rates. No extra request or interruption occurred. A separate installed-worker test enabled simulated input during preparation, completed the 2.4 second Juno preview and returned to Listening. The physical mic-and-speaker test lost its connection. A complete live conversation remains unverified.
+
 ## Optional microphone check
 
 Use this only when you want to speak aloud. Run it in an interactive terminal.

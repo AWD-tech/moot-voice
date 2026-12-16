@@ -72,3 +72,38 @@ def window_command(text):
     name = app_name(target)
     if name and re.fullmatch(r"[\w][\w .&+’'#()\-]{0,79}", name):
         return verb, name
+
+
+def requested_window_change(text):
+    """Keep both halves of a spoken screen question plus a window request.
+
+    Accept one named window and an explicit follow-up referring to it. Never
+    turn a question alone, a truncated action or a quoted instruction into a
+    close. Closing always needs fresh authorization in the assistant.
+    """
+    if not text.isprintable() or len(text) > 240:
+        return
+    name = r"[\w][\w &+’'#\-]{0,64}"
+    combined = re.fullmatch(
+        r"(?:do (?:you see|i have)|is) (?:the )?(" + name + r") (?:currently )?open"
+        r"(?: on (?:my |the )?(?:screen|display|desktop))?[.?!, ]+"
+        r"(?:(?:and|then|if so|can you|could you|would you|please)[, ]+)*"
+        r"(close|minimi[sz]e|hide) (?:it|that|(?:the|that|this) (?:app|window))",
+        text, re.I)
+    if combined:
+        target = app_name(combined[1])
+        if not target or re.search(r'\b(?:and|or|then|not|if|except)\b', target, re.I):
+            return
+        return combined[2].lower().replace('minimise', 'minimize'), target
+    direct = re.fullmatch(r'close (' + name + r')', text, re.I)
+    if not direct:
+        return
+    value = direct[1]
+    if re.fullmatch(r'it|that|that one|that (?:app|window)',value,re.I):
+        return 'close', None
+    if re.fullmatch(r'this|(?:(?:the|this|my) )?(?:(?:active|current|focused) )?window',value,re.I):
+        return 'close', ''
+    if not re.search(r'\b(?:all|every|other|and|or|then|not|if|except|tab|tabs|windows)\b',value,re.I):
+        target = app_name(value)
+        if target:
+            return 'close', target

@@ -12,7 +12,7 @@ A sequence is a set of two to eight linked actions. You can speak your own steps
 | “Switch to Safari then find” | Opens Find in the current Safari window if the command is available. |
 | “Switch to Calendar then menu week view” | Changes the calendar view where supported. |
 
-When Moot reads the steps, listen for the right apps and actions. Say **Confirm** after it finishes, or **Cancel**. A review expires after 45 seconds. **Stop** interrupts the remaining steps. Completed actions stay in effect. Speaking over a reply can trigger review even for a single step.
+When Moot reads the steps, listen for the right apps and actions. Say **Confirm** after it finishes, or **Cancel**. A review expires after 45 seconds. **Stop** interrupts the remaining steps. Completed actions stay in effect. To interrupt a spoken reply, say **Stop**. Wait for **Listening** before giving a replacement request.
 
 The catalog covers 25 apps. Each number stands for a distinct combination of actions and targets. Many numbers reuse an action with different apps. The tests simulate macOS controls and compare the resulting action lists. Every number is also checked through the spoken-number parser. Actual results depend on your microphone, language, permissions, installed apps and available controls.
 

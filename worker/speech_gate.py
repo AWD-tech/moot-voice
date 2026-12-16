@@ -146,3 +146,58 @@ class SpeechGate:
         clean = lambda s: ' '.join(re.findall('[a-z0-9]+', s.lower()))
         line = clean(transcript)
         return bool(line and f' {line} ' in f' {clean(spoken)} ')
+
+
+class PlaybackGuard:
+    """Speaker packets never become a new command, even with uncorrelated room echo.
+
+    Keep a small, separate rolling buffer to recognize a local spoken stop. A
+    generation binds each decode to exactly one playback. Never replay that
+    buffer into the ordinary listener, command triggers or provider.
+    """
+    def __init__(self):
+        self.generation = 0
+        self.playing = False
+        self.tail = 0.
+        self.samples = np.empty(0, dtype=np.float32)
+        self.since_probe = 0
+        self.speech = ''
+
+    def begin(self, speech):
+        self.generation += 1
+        self.playing = True
+        self.speech = speech
+        self.samples = np.empty(0, dtype=np.float32)
+        self.since_probe = 0
+        return self.generation
+
+    def end(self, generation):
+        if self.generation != generation:
+            return
+        self.playing = False
+        self.speech = ''
+        self.tail = time.monotonic() + .30
+        self.samples = np.empty(0, dtype=np.float32)
+        self.since_probe = 0
+
+    def blocks(self):
+        return self.playing or time.monotonic() < self.tail
+
+    def probe(self, pcm, busy):
+        if not self.playing:
+            return
+        self.samples = np.concatenate((self.samples, pcm))[-11200:]
+        self.since_probe += len(pcm)
+        if busy or self.since_probe < 2240 or len(self.samples) < 3200:
+            return
+        self.since_probe = 0
+        if np.mean(self.samples[-3200:] ** 2) < .0035 ** 2:
+            return
+        return self.samples.copy()
+
+    def stop_requested(self, raw, generation):
+        if not self.playing or self.generation != generation:
+            return False
+        cmd = raw.strip(' .?!').casefold()
+        return (cmd in ('stop', 'stop moot', 'moot stop', 'cancel', 'never mind', 'nevermind')
+                and not SpeechGate.resembles_output(cmd, self.speech))

@@ -1,6 +1,6 @@
 # Moot
 
-Moot is a floating voice assistant for Apple silicon Macs. Ask about the front window, draw over a control, or review a sequence of desktop actions before running it. Tap the microphone once to talk. Speak over a reply to interrupt it.
+Moot is a floating voice assistant for Apple silicon Macs. Ask about the front window, draw over a control, or review a sequence of desktop actions before running it. Tap the microphone once to talk. During playback, say “Stop” to interrupt. Wait for Listening before giving a new command. This keeps speaker echo out of ordinary commands and confirmations.
 
 A fresh install uses **Local** for commands and **System** for spoken replies. Those features work without a provider account.
 

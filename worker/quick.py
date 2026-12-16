@@ -433,6 +433,10 @@ class WindowReference:
             if state:return 'It’s minimized.'
             if front()==owner.processIdentifier() and attr(app,'FocusedWindow')==window:return 'It’s in front.'
             return 'It’s neither hidden nor minimized.'
+        if verb=='close':
+            from window_close import perform as close_window
+            self.saved=None
+            return close_window(sys.modules[__name__],owner,app,window,self.origin,stop)
         if verb=='menu':
             from menu_actions import perform as send_menu
             error=send_menu(owner.processIdentifier(),window,action.get('menu'),stop.is_set)

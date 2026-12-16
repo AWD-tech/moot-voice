@@ -4,7 +4,7 @@ from pathlib import Path
 from collections import defaultdict,deque
 import httpx, steps, grounding, handoff, voice_profiles, triggers, navigation
 from sight import Sight, screen_intent, launch_helper
-from window_commands import request_text, window_command, app_question
+from window_commands import request_text, window_command, app_question, requested_window_change
 import menu_actions, sequence_voice, voice_tools
 import plan_session, control_dialog, task_board, secrets, key_actions, diagram
 import settings_pages, link_actions
@@ -112,7 +112,7 @@ def brief_question(text):
         r'whats (?:open|in front)|what is (?:open|in front))(?: right now| now)?',words))
 
 
-from speech_gate import SpeechGate, resample
+from speech_gate import PlaybackGuard, SpeechGate, resample
 from recognition import VoiceDetector, transcript
 
 class Listener:
@@ -199,7 +199,7 @@ class Listener:
         model,lock=(self.fast_model,self.fast_guard) if fast else (self.model,self.guard)
         with lock:
             # Bias spelling only. No commands, previous turns, or screen contents.
-            hints=None if fast else 'Moot, ChatGPT, Codex, Safari, Preview, Finder, Notes.'
+            hints="" if fast else 'Moot, ChatGPT, Codex, Safari, Preview, Finder, Notes.'
             pieces=model.transcribe(audio,audio_ctx=context,max_tokens=0,initial_prompt=hints)
             return ' '.join(s.text.strip() for s in pieces)
 
@@ -293,6 +293,7 @@ async def speak(text,voice,assistant):
         else:raise Problem('Choose a voice in Settings.')
         await run(command,text.encode())
         duration=assistant.gate.prepare(f,text,duplex=assistant.mic and assistant.duplex)
+        playback_generation=assistant.protect_playback(text)
         emit(state='Speaking')
         try:
             if assistant.mic and assistant.duplex:
@@ -310,6 +311,7 @@ async def speak(text,voice,assistant):
             await run(['/usr/bin/afplay',f],timeout=180)
         finally:
             assistant.gate.finish()
+            assistant.playback_guard.end(playback_generation)
 
 class Assistant:
     def __init__(self):
@@ -326,6 +328,8 @@ class Assistant:
         self.receipt=None
         self.observation=None
         self.gate=SpeechGate()
+        self.playback_guard=PlaybackGuard()
+        self.stop_probe=None
         self.cue_gate=SpeechGate()
         self.spoken_overlap=False
         self.interrupted_text=''
@@ -371,6 +375,25 @@ class Assistant:
         self.interrupted_text=''
         self.epoch+=1
         emit(pending='',state='Stopping' if self.controlling else ('Listening' if self.mic else 'Ready'))
+    def protect_playback(self,text):
+        # Retire every outstanding preview and undecided pre-roll before
+        # starting the player. A delayed decode cannot take over a new reply.
+        self.segment+=1
+        self.ear.clear()
+        self.review_packets=self.review_at_onset=None
+        self.review_samples=0
+        self.interrupted_text=self.last_interim=''
+        self.gate.reset()
+        return self.playback_guard.begin(text)
+
+    async def detect_spoken_stop(self,samples,generation,epoch):
+        try:
+            raw=await asyncio.to_thread(self.ear.decode,samples,True)
+        except (ValueError,RuntimeError,TypeError,OSError):
+            return
+        if self.mic and epoch==self.epoch and self.playback_guard.stop_requested(raw,generation):
+            await self.start('Stop.')
+
     async def read(self,text,voice=None):
         voice=voice or self.voice
         if voice!='off':
@@ -378,6 +401,10 @@ class Assistant:
             try:
                 emit(state='Preparing')
                 await speak(text,voice,self)
+                # Don't show Listening or Review while the last speaker
+                # packets are still being discarded.
+                if self.mic and self.playback_guard.blocks():
+                    await asyncio.sleep(max(0.,self.playback_guard.tail-time.monotonic()))
             finally:
                 self.playing=False
 
@@ -395,7 +422,7 @@ class Assistant:
         if self.stop.is_set():return
         # Only a local postcondition can produce a receipt. No screen or typed text.
         ref=action.get('ref') if isinstance(action,dict) and action.get('verb') in ('minimize','restore','hide') else None
-        verified=result in ('Minimized.','Restored.','Hidden.','Text verified.','Scroll verified.','Verified the remaining step.',
+        verified=result in ('Window closed.','Minimized.','Restored.','Hidden.','Text verified.','Scroll verified.','Verified the remaining step.',
                             'Control change verified.','Pointer position verified.','Selection verified.','Drop position verified.','Menu change verified.')
         if isinstance(result,str) and (result.startswith(('Focused ','Opened ')) or
             re.fullmatch(r'Verified all [2-8] steps\.',result)):verified=True
@@ -656,6 +683,15 @@ class Assistant:
                 return True
             await self.show_observation(op,result)
             return True
+        if verb=='close':
+            if await self.window_request({'ref':ref,'verb':'verify'})!='ready':
+                if not self.stop.is_set():await self.tell('Bring that window to the front first.')
+                return True
+            if self.stop.is_set():return True
+            label='Close the focused '+name+' window?'
+            self.publish_review(action,label)
+            await self.read(label+' Say confirm or cancel.')
+            return True
         if not self.auto or self.spoken_overlap or not safe_direct(verb+' '+name):
             label=verb.capitalize()+' '+name
             self.publish_review(action,label)
@@ -804,6 +840,11 @@ class Assistant:
                 return
             emit(heard=t,answer='',pending='',state='Thinking')
             simple=request_text(t)
+            if (change:=requested_window_change(simple)):
+                self.drop_control()
+                self.receipt=None
+                await self.context_answer(simple,change)
+                return
             if await self.navigation.handle(self,simple):return
             if await self.triggers.request(self,simple):return
             if (setting:=settings_pages.parse(simple)):
@@ -1043,7 +1084,7 @@ class Assistant:
                 and not self.gate.resembles_output(text,self.interrupted_text)):
                 self.last_interim=text
                 emit(heard=text,answer='',state='Listening')
-        except (RuntimeError, ValueError, OSError):
+        except (RuntimeError, ValueError, OSError, TypeError):
             # Interim text is optional. Never reuse a failed partial decode.
             if epoch==self.epoch and segment==self.segment:self.last_interim=''
 
@@ -1123,6 +1164,13 @@ class Assistant:
                 # A button tone can play over both speech and the user's
                 # correction. Project the tone out without muting the input.
                 pcm=self.gate.filter(self.cue_gate.filter(pcm))
+                if self.playback_guard.blocks():
+                    busy=self.stop_probe is not None and not self.stop_probe.done()
+                    samples=self.playback_guard.probe(pcm,busy)
+                    if samples is not None:
+                        self.stop_probe=asyncio.create_task(self.detect_spoken_stop(
+                            samples,self.playback_guard.generation,self.epoch))
+                    return
                 if await self.triggers.audio(self,pcm):return
                 if self.gate.text and not self.interrupted_text and np.mean(pcm*pcm)>.0055**2:
                     self.interrupted_text=self.gate.text
@@ -1203,7 +1251,8 @@ class Assistant:
                 marker.unlink()
                 self.duration=self.rms=0
                 emit(answer='Testing the microphone for four seconds. No audio is saved.')
-            if self.playing or (not m['on'] and self.controlling):self.interrupt()
+            # Enabling hands-free input during a reply must not cancel it.
+            if not m['on'] and (self.playing or self.controlling):self.interrupt()
             self.duplex=m.get('duplex',False)
             if not m['on'] or self.diagnostic:self.triggers.off()
             elif not self.mic:self.triggers.listen()
