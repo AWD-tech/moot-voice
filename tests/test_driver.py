@@ -23,7 +23,7 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
     attr=focused_attribute(sys.modules[__name__],{target.pid})
     front=lambda:{target.pid}""")
             (engine.V/'fixture_focus.py').symlink_to(Path(__file__).resolve().parent/'fixture_focus.py'); (engine.V/'quick.py').write_text(fixture)
-            (engine.V/'steps.py').symlink_to(old[0]/'steps.py')
+            for file in ('steps.py','window_commands.py','menu_actions.py'):(engine.V/file).symlink_to(old[0]/file)
             a=engine.Assistant()
             a.voice='off'
             await a.start('Click Cobalt Check then click Show Details')

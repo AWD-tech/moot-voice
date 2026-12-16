@@ -23,6 +23,7 @@ Underdog credits [Kyutai’s Mimi](https://huggingface.co/kyutai/mimi) for the a
 
 ## Tools and integrations
 
+- [skills.sh](https://skills.sh/) and [Skillboy](https://vowful-lasso-j5p9.here.now/) provide public skill directories. Individual skill authors retain their own licenses.
 - [PyObjC](https://github.com/ronaldoussoren/pyobjc) bridges Python and macOS. [NumPy](https://numpy.org/) processes audio.
 - [HTTPX](https://www.python-httpx.org/) handles HTTP. The [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) connects the visual fallback.
 - [Astral uv](https://github.com/astral-sh/uv) installs Python and resolves dependencies. [Hugging Face](https://huggingface.co/) hosts model downloads.

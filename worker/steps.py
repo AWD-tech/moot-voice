@@ -6,7 +6,7 @@ from collections import deque
 
 LIMIT = 8
 _OPEN = ('open', 'show', 'switch to', 'focus')
-_VERB = r'(?:switch\s+to|minimi[sz]e|open|show|focus|hide|click|tap|press|scroll|type)'
+_VERB = r'(?:switch\s+to|(?:un)?minimi[sz]e|restore|bring|open|show|focus|(?:un)?hide|click|tap|press|scroll|type|menu)'
 _SPLIT = re.compile(
     r'[;\n]+|(?:,\s*)?\b(?:and\s+)?then\b,?|(?:,|[.!?]|\band\b)\s*(?=(?:please\s+)?' + _VERB + r'\b)',
     re.I)
@@ -62,6 +62,10 @@ def _command(raw):
     if not isinstance(raw, str) or len(raw) > 500 or not raw.isprintable():
         return
     value = re.sub(r'^please\s+', '', raw.strip(), flags=re.I)
+    from menu_actions import canonical
+    menu = canonical(value)
+    if menu:
+        return 'menu', menu
     match = re.fullmatch(r'(' + _VERB + r')(?:\s+(.+))?', value, re.I)
     if not match:
         return
@@ -74,7 +78,7 @@ def _command(raw):
         if not target.strip() or len(target) > 400 or '"' in target or '“' in target or '”' in target:
             return
         return 'type', target
-    target = target.rstrip('!.').strip()
+    target = target.rstrip('!.?').strip()
     if verb in ('click','tap','press'):
         verb = 'click'
         target = re.sub(r'^(?:on\s+)?(?:the\s+)?', '', target, flags=re.I)
@@ -87,21 +91,41 @@ def _command(raw):
         target = re.sub(r' a little$', '', target.lower())
         if target not in ('up','down'):
             return
+    elif verb == 'menu':
+        from menu_actions import canonical
+        target = canonical(target)
     else:
-        if verb in ('minimize','hide') and target.casefold() in ('','it','this','this window','the window','my window','current window','this app','the app'):
-            target = 'window'
-        if not re.fullmatch(r'[\w][\w .&+\-]{0,79}', target):
+        from window_commands import window_command
+        if verb == 'unhide':
+            verb = 'restore'
+        # Match the same app aliases and spoken pronouns as single requests.
+        command = window_command((verb + ' ' + target).strip())
+        if not command:
             return
+        verb, target = command
+        target = target or 'window'
     if not target or len(target) > 100 or not re.search(r'\w', target):
         return
     return verb, target
+
+
+def _invalid_transition(commands):
+    for i, (verb, target) in enumerate(commands):
+        changed = i and commands[i-1][0] in ('hide','minimize')
+        if changed and verb not in _OPEN and verb != 'restore':
+            if verb not in ('hide','minimize') or target == 'window':
+                return 'Name the next app after minimizing or hiding a window.'
+        if verb == 'restore' and not (changed or (
+                target != 'window' and any(v in ('hide','minimize') for v, _ in commands[:i]))):
+            return 'Restore a window minimized or hidden in this sequence.'
+
 
 def plan(text):
     parts = _parts(text)
     if not 2 <= len(parts) <= LIMIT:
         return []
     commands = [_command(p) for p in parts]
-    if not all(commands):
+    if not all(commands) or _invalid_transition(commands):
         return []
     # Preserve quotes on typed literals until execution so that no re-parsing
     # can turn a phrase like "then click" into another action.
@@ -148,6 +172,8 @@ class _Mac:
     def __init__(self, q, stop):
         self.q, self.stop = q, stop
         self.pin = None
+        self.changed = {}
+        self.last_changed = None
         self.keys = keyboard_events(q)
 
     def is_set(self):
@@ -175,6 +201,8 @@ class _Mac:
 
     def _switch(self, verb, target):
         q = self.q
+        if q.norm(target) in self.changed:
+            return self._restore(target)
         def current():
             item = self._front()
             if item:
@@ -193,17 +221,84 @@ class _Mac:
         owner = q.kit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
         if not owner or (target.lower() != 'window' and q.norm(owner.localizedName()) != q.norm(target)):
             raise _Halt('Focus the named app before changing its window.')
+        key = q.norm(owner.localizedName())
+        if key in self.changed:
+            raise _Halt('Restore the previous window first.')
+        reference = q.WindowReference()
+        info = reference.identify()
+        if not isinstance(info, dict) or not info.get('ref'):
+            raise _Halt('Could not identify that window.')
+        token = info['ref']
+        if reference.act({'verb':'verify', 'ref':token}, self) != 'ready':
+            raise _Halt('The focused window changed.')
         self._ensure()
-        if verb == 'minimize':
-            code = q.ax.AXUIElementSetAttributeValue(win, 'AXMinimized', True)
-            probe = lambda: q.attr(win, 'Minimized') == True
-        else:
-            code = not owner.hide()
-            probe = lambda: (q.front() != pid and owner.isHidden())
-        if code:
+        result = reference.act({'verb':verb, 'ref':token}, self)
+        if result != ('Minimized.' if verb == 'minimize' else 'Hidden.'):
             raise _Halt('The app refused the window change.')
-        _wait(self.stop, probe, 1.5, 'Could not verify the window change.')
+        def changed():
+            if verb == 'minimize':
+                return q.attr(win,'Minimized') == True
+            return q.front() != pid and owner.isHidden()
+        _wait(self.stop, changed, 1.5, 'Could not verify the window change.')
+        self.changed[key] = (self.pin, reference, token)
+        self.last_changed = key
         self.pin = None
+
+    def _restore(self, target):
+        key = self.last_changed if target == 'window' else self.q.norm(target)
+        if key not in self.changed:
+            raise _Halt('That window was not changed in this sequence.')
+        pin, reference, token = self.changed[key]
+        _cancelled(self.stop)
+        if reference.act({'verb':'restore', 'ref':token}, self) != 'Restored.':
+            raise _Halt('Could not restore the original window.')
+        self.pin = pin
+        self._ensure()
+        del self.changed[key]
+        self.last_changed = None
+
+    def _focus_named(self, target):
+        # After a change there is no safe implicit target. Require exactly
+        # one running app, never launch a missing app in order to hide it.
+        q = self.q
+        owners = q.running_apps(target)
+        if len(owners) != 1 or q.norm(target) in self.changed:
+            raise _Halt('Name a different running app.')
+        owner = owners[0]
+        pid = owner.processIdentifier()
+        if pid in (q.os.getpid(), q.os.getppid()):
+            raise _Halt('Name a different running app.')
+        _cancelled(self.stop)
+        if not owner.activateWithOptions_(q.kit.NSApplicationActivateIgnoringOtherApps):
+            raise _Halt('Could not focus the named app.')
+        def focused():
+            item = self._front()
+            if item and item[0] == pid and q.attr(item[2],'Minimized') == False:
+                return item
+        self.pin = _wait(self.stop,focused,2,'Could not verify the named app.')
+
+    def _menu(self, target):
+        from menu_actions import perform
+        pid, app, window = self.pin
+        before = self.q.attr(app,'Windows') if target == 'new window' else None
+        if target == 'new window' and not before:
+            raise _Halt('Could not identify existing windows.')
+        self._ensure()
+        error = perform(pid, window, target, self.stop)
+        if error is not None:
+            raise _Halt(error)
+        if target == 'new window':
+            def created():
+                item = self._front()
+                if item and item[0] != pid:
+                    raise _Halt('The focused app changed.')
+                added = [w for w in self.q.attr(app,'Windows') or [] if w not in before]
+                if len(added) > 1:
+                    raise _Halt('Several windows opened.')
+                if item and added == [item[2]]:
+                    return item
+            self.pin = _wait(self.stop,created,2,'Could not verify the new window.')
+        self._ensure()
 
     def _type(self, target):
         q = self.q
@@ -316,14 +411,19 @@ class _Mac:
         _wait(self.stop, changed, 1.3, 'Control pressed, but no change verified. Check it before retrying.')
 
     def do(self, index, verb, target):
+        _cancelled(self.stop)
         if keyboard_events(self.q) != self.keys:
             raise _Halt('Keyboard activity detected. Check the current step.')
         if verb in _OPEN:
             return self._switch(verb,target)
+        if verb == 'restore':
+            return self._restore(target)
         if index == 0:
             self.pin = _wait(self.stop,self._front,.75,"Focus the target window first.")
             if getattr(self,'expected',None) and (self.pin[0],self.pin[2]) != self.expected:
                 raise _Halt('The reviewed window changed.')
+        elif not self.pin and verb in ('hide','minimize') and target != 'window':
+            self._focus_named(target)
         self._ensure()
         if verb in ('minimize','hide'):
             self._window(verb,target)
@@ -333,6 +433,8 @@ class _Mac:
             self._scroll(target)
         elif verb == 'click':
             self._click(target)
+        elif verb == 'menu':
+            self._menu(target)
         else:
             raise _Halt('Unsupported step.')
 
@@ -344,9 +446,9 @@ def execute(steps, stop, report, expected=None):
     commands = [_command(step) for step in steps]
     if not all(commands):
         return 'Unsupported sequence. Review each action separately.'
-    for previous, current in zip(commands,commands[1:]):
-        if previous[0] in ('hide','minimize') and current[0] not in _OPEN:
-            return 'Name the next app after minimizing or hiding a window.'
+    invalid = _invalid_transition(commands)
+    if invalid:
+        return invalid
     import quick as q
     if not q.ready(False):
         return 'Enable Accessibility for Moot in Privacy & Security first.'
@@ -363,4 +465,7 @@ def execute(steps, stop, report, expected=None):
                 return f'Step {i+1}/{len(commands)}. {exc} No further actions.'
             except Exception:
                 return f'Could not verify step {i+1}/{len(commands)}. No further actions.'
+    # macOS can acknowledge a menu press before its effects appear.
+    if any(verb == 'menu' for verb, _ in commands):
+        return f'Sent all {len(commands)} steps.'
     return f'Verified all {len(commands)} steps.'

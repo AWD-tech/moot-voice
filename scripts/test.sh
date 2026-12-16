@@ -7,7 +7,8 @@ export PYTHONPATH="$PWD/worker:$PWD/tests"
 py="$MOOT_TEST_RUNTIME/venv/bin/python"
 swiftc -swift-version 5 app/Theme.swift app/PermissionSetup.swift tests/PermissionTests.swift -o .build/PermissionTests
 .build/PermissionTests
-"$py" -m unittest test_live_fixes test_sequences test_steps.CommandTests test_listening test_screen_routing test_followups
+"$py" -m unittest test_live_fixes test_sequences test_steps.CommandTests test_listening test_screen_routing test_followups test_handsfree \
+  test_sequence_voice test_sequences_catalog test_menu_actions test_skill_catalog test_skill_voice test_voice_tools
 (
   cd .build
   printf 'Stop.' | /usr/bin/say --file-format=WAVE --data-format=LEI16@22050 -o input.wav -f -

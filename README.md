@@ -39,8 +39,14 @@ Open a window with a visible Search field. Tap the microphone or press **Control
 | “What PDF is open?” | Name the open PDF. Bring it to the front in Preview and say “Read the PDF” to hear the text. |
 | “Watch my screen” | Follow changes locally. Switch windows, then ask “What changed?” |
 | “Circle Search” | Draw around a matching label. Say “Clear marks” to erase it. |
-| “Open Calculator, then minimize it” | Show a plan. Check the two steps and choose **Confirm**. |
+| “Open Calculator, then minimize it” | Hear the plan. Say **Confirm** or **Cancel**. |
 | “Stop” | Interrupt a reply and stop watching. Tap the mic again to mute it. |
+
+Say **“Can you minimize the open ChatGPT app?”** for a single direct action. Say **“Run sequence 3”** to switch to ChatGPT, minimize its window and bring it back. Use **“Find sequences for Preview”** to explore more.
+
+- [13,138 linked sequences and offline search](docs/sequences.md)
+- [Voice tools, drafts and trusted MCP connections](docs/tools.md)
+- [Skillboy, skills.sh and installed skills](docs/skills.md)
 
 Moot retains a local reference to the window it named for up to two minutes. A new topic or Stop clears it.
 
@@ -49,6 +55,8 @@ Use **Quick actions → Draw** for freehand marks. Press **Escape** to finish. C
 **Control–Option–Period** stops a task. Completed actions remain in effect. Some simple commands can run immediately. Turn off **Settings → Customize shortcuts → Run simple commands immediately** if you want to review them first.
 
 ## Privacy and limits
+
+- Skill discovery can send a topic to public directories. Applying a skill sends its instructions and your task to the chosen provider after confirmation. External tools require local configuration.
 
 - Screen watching follows the front window. It can miss image-only changes, hidden content or ambiguous labels. Stop watching before opening sensitive material.
 - The local speech and screen readers process audio and window content in memory. Speech recognition targets English. Preview text can change as you finish a sentence. Check the proposed action before approving it.

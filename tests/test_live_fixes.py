@@ -20,7 +20,9 @@ class EchoTests(unittest.TestCase):
         quiet = np.full(640, .002, dtype='float32')
         self.assertIsNone(ear.add(quiet.tobytes(), 16000, overlap=True))
         self.assertEqual(ear.voiced, 0)
-        for level, expected in [(.03, .55), (.8, .8), (.001, .032), (0, 0)]:
+        self.assertEqual(ear.decode(np.zeros(640, dtype='float32')), '')
+        ear.model.transcribe.assert_not_called()
+        for level, expected in [(.03, .55), (.8, .8), (.001, .032)]:
             ear.decode(np.full(640, level, dtype='float32'))
             self.assertAlmostEqual(float(ear.model.transcribe.call_args.args[0].max()), expected)
 

@@ -12,7 +12,7 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_keyboard_captions_never_shown_or_sent(self):
         with patch.object(engine,'emit') as emit, patch.object(self.a,'start',new_callable=AsyncMock) as send:
-            for label in ['(upbeat music)', '[Keyboard clicking]', '♪', ' Upbeat music. ', '(typing) [CLICK]']:
+            for label in ['(upbeat music)', '[Keyboard clicking]', '♪', ' Upbeat music. ', '(typing) [CLICK]', 'P-'*80]:
                 self.a.ear.decode=lambda x:label
                 await self.a.partial(None, self.a.epoch)
                 await self.a.recognize(None,self.a.epoch)

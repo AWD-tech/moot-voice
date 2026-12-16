@@ -11,6 +11,133 @@ import steps
 
 
 class CommandTests(unittest.TestCase):
+    def test_spoken_window_sequences(self):
+        for phrase in ('open it again', 'bring it back', 'restore it', 'unminimise it'):
+            self.assertEqual(steps.plan('Switch to Chat GPT, minimize it, then '+phrase),
+                             ['switch to ChatGPT','minimize window','restore window'])
+        self.assertEqual(steps.plan('Switch to the OpenChat GPT app, hide it, then unhide it.'),
+                         ['switch to ChatGPT','hide window','restore window'])
+        for phrase in ('hide it then click Help', 'minimize it then minimize it',
+                       'restore it then scroll down', 'hide it then switch to Notes then restore it'):
+            self.assertEqual(steps.plan(phrase),[])
+
+    def _desktop(self):
+        # Isolate sequence logic from all real desktop APIs.
+        q = Mock()
+        q.norm = str.casefold
+        q.front_pid = 41
+        q.owners = {41:Mock(), 42:Mock()}
+        q.windows = {41:['chat'],42:['notes']}
+        q.minimized = set()
+        q.hidden = set()
+        q.trace = []
+        def activate(pid):
+            q.front_pid = pid
+            return True
+        for pid, name in [(41,'ChatGPT'),(42,'Notes')]:
+            owner = q.owners[pid]
+            owner.localizedName.return_value = name
+            owner.processIdentifier.return_value = pid
+            owner.isHidden.side_effect = lambda p=pid:p in q.hidden
+            owner.activateWithOptions_.side_effect = lambda _,p=pid:activate(p)
+        q.kit.NSRunningApplication.runningApplicationWithProcessIdentifier_.side_effect = q.owners.get
+        q.running_apps.side_effect = lambda name:[o for o in q.owners.values() if o.localizedName()==name]
+        q.front.side_effect = lambda:q.front_pid
+        q.ax.AXUIElementCreateApplication.side_effect = lambda pid:pid
+        def attr(item,key):
+            if key == 'FocusedWindow':
+                return q.windows[item][0]
+            if key == 'Windows':
+                return q.windows[item][:]
+            if key == 'Minimized':
+                return item in q.minimized
+        q.attr = attr
+        def switch(action,stop):
+            pid = 41 if action.endswith('ChatGPT') else 42
+            activate(pid)
+            return 'Focused ' + q.owners[pid].localizedName() + '.'
+        q.perform.side_effect = switch
+        def reference():
+            pid = q.front_pid
+            win = q.windows[pid][0]
+            ref = Mock()
+            ref.identify.return_value = {'ref':win}
+            def act(command,stop):
+                verb = command['verb']
+                if command['ref'] != win or win not in q.windows[pid] or stop.is_set():
+                    return 'Unavailable.'
+                if verb == 'verify':
+                    return 'ready' if q.front_pid == pid else 'Unavailable.'
+                q.trace.append((verb,win))
+                if verb == 'restore':
+                    activate(pid)
+                    q.minimized.discard(win)
+                    q.hidden.discard(pid)
+                    return 'Restored.'
+                activate(42 if pid == 41 else 41)
+                if verb == 'hide':
+                    q.hidden.add(pid)
+                    return 'Hidden.'
+                q.minimized.add(win)
+                return 'Minimized.'
+            ref.act.side_effect = act
+            return ref
+        q.WindowReference.side_effect = reference
+        return q
+
+    def test_repeated_changes_restore_original_windows(self):
+        q = self._desktop()
+        mac = steps._Mac(q,lambda:False)
+        plan = steps.plan('Switch to Chat GPT, minimize it, then hide Notes, unhide it, then restore Chat GPT.')
+        for i,step in enumerate(plan):
+            mac.do(i,*steps._command(step))
+        self.assertEqual(q.trace,[('minimize','chat'),('hide','notes'),('restore','notes'),('restore','chat')])
+        self.assertEqual(mac.pin,(41,41,'chat'))
+        self.assertFalse(mac.changed)
+
+    def test_restore_rejects_missing_or_replaced_windows(self):
+        for replacements in ([], ['replacement'], ['other','chat']):
+            q = self._desktop()
+            mac = steps._Mac(q,lambda:False)
+            mac.do(0,'minimize','window')
+            q.windows[41] = replacements
+            with self.assertRaises(steps._Halt):
+                mac.do(1,'restore','window')
+            q.perform.assert_not_called()
+            self.assertIn('chatgpt',mac.changed)
+
+    def test_restoration_cancellation_and_ambiguous_next_app(self):
+        q = self._desktop()
+        stop = Mock(return_value=False)
+        mac = steps._Mac(q,stop)
+        mac.do(0,'hide','window')
+        q.running_apps.side_effect = lambda name:[q.owners[42],q.owners[42]]
+        with self.assertRaises(steps._Halt):
+            mac.do(1,'minimize','Notes')
+        q.owners[42].activateWithOptions_.assert_not_called()
+        stop.return_value = True
+        with self.assertRaisesRegex(steps._Halt,'Stopped'):
+            mac.do(1,'restore','window')
+        self.assertEqual(q.trace,[('hide','chat')])
+
+    def test_reviewed_menu_targets(self):
+        menu = Mock()
+        menu.canonical.side_effect = lambda s:s if s in ('find','new window','zoom in') else None
+        menu.perform.return_value = None
+        with patch.dict('sys.modules',{'menu_actions':menu}):
+            self.assertFalse(steps.plan('switch to Notes then menu Send'))
+            self.assertEqual(steps.plan('menu find then menu zoom in'),['menu find','menu zoom in'])
+            q = self._desktop()
+            mac = steps._Mac(q,lambda:False)
+            mac.do(0,'menu','find')
+            menu.perform.assert_called_once_with(41,'chat','find',mac.stop)
+            menu.perform.side_effect = lambda *args:q.windows[41].insert(0,'created')
+            mac.do(1,'menu','new window')
+            self.assertEqual(mac.pin,(41,41,'created'))
+            menu.perform.side_effect = lambda *args:q.windows[41].insert(0,'different')
+            with self.assertRaisesRegex(steps._Halt,'focused window changed'):
+                mac.do(2,'menu','zoom in')
+
     def test_sequence_boundaries(self):
         for s in (' and then ', ' then ', ', then ', ', ', '; ', ' and ', '. ', '\n'):
             self.assertEqual(steps.plan('Please open Calculator'+s+'minimise it.'),
