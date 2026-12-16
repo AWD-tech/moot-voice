@@ -9,7 +9,7 @@ enum SpecificLike {
 
   // Match the visible caption, player and heart in the same native cell.
   // Re-resolve the cell before and after tapping. Never toggle twice.
-  static func video(_ app: XCUIApplication, topic: VideoTopic,
+  static func video(_ app: XCUIApplication, topic: VideoTopic?,
     inspect: ((String, String) -> Void)? = nil, expected: String? = nil, authorized: () -> Bool) -> String? {
     func active() -> Bool {
       authorized() && app.state == .runningForeground
@@ -35,7 +35,7 @@ enum SpecificLike {
           return $0.frame.intersects(root.frame) &&
             (name == "video player" || ($0.elementType == .button && ["play video", "pause video"].contains(name)))
         }
-        guard topic.matches(caption: caption, video: video),
+        guard video, topic?.matches(caption: caption, video: video) ?? true,
           !node.children.contains(where: { $0.elementType == .cell }) else { continue }
         let hearts = node.children.filter { $0.elementType == .button && ["Like","Unlike"].contains($0.label) }
         guard hearts.count == 1, let b = hearts.first, b.isEnabled,

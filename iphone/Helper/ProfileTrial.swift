@@ -601,6 +601,30 @@ private struct ProfileImage {
         candidates.append(Heart(center: CGPoint(x:x,y:y),filled:filled))
       }
     }
+    // The filled glyph animates and may settle between pixel rows. Check the
+    // red surface only in the left action slot, alongside both toolbar controls.
+    if candidates.isEmpty {
+      for y in 335..<(h-29) {
+        func red(_ x: Int, _ j: Int) -> Bool {
+          let (r,g,b) = rgb(x,j)
+          return r > 170 && r-g > 80 && r-b > 65
+        }
+        guard red(24,y), red(17,y), red(31,y), red(24,y+5),
+              red(18,y-5), red(30,y-5), !red(24,y+12), !red(24,y-13) else { continue }
+        let base = light(7,y)
+        guard base < 40 || base > 220 else { continue }
+        func neighbor(_ start: Int, _ end: Int) -> Bool {
+          var ink = 0
+          for x in start...end {
+            for j in -11...11 where abs(light(x,y+j)-base) > 88 { ink += 1 }
+          }
+          return ink > 35
+        }
+        if neighbor(50,79), neighbor(351,378) {
+          return Heart(center:CGPoint(x:24,y:y),filled:true)
+        }
+      }
+    }
     guard let first = candidates.first, candidates.allSatisfy({
       $0.filled == first.filled && abs($0.center.y-first.center.y) < 4 && abs($0.center.x-first.center.x) < 4
     }) else { return nil }
