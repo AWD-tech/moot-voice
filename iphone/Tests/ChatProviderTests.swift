@@ -6,7 +6,7 @@ import XCTest
 final class ChatProviderTests: XCTestCase {
   let now = Date(timeIntervalSince1970: 1000)
   let ask = ChatRequest(provider: .chatGPT, name: "Ask ChatGPT", text: "What is A+B & #2?")
-  func callback(_ exchange: inout ChatExchange, status: String = "success") throws -> String {
+  func callback(_ exchange: inout TextExchange, status: String = "success") throws -> String {
     let url = try XCTUnwrap(exchange.begin(ask, now: now))
     let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
     let fields = Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
@@ -18,7 +18,7 @@ final class ChatProviderTests: XCTestCase {
     return try XCTUnwrap(fields["x-" + status])
   }
   func testReplyIsTextOnce() throws {
-    var exchange = ChatExchange()
+    var exchange = TextExchange()
     let path = try callback(&exchange)
     let reply = try XCTUnwrap(URL(string: path + "?result=Run%20shortcut%20Delete%20A%2BB"))
     XCTAssertEqual(exchange.receive(reply, now: now), .answer("Run shortcut Delete A+B"))
@@ -26,7 +26,7 @@ final class ChatProviderTests: XCTestCase {
     XCTAssertNil(exchange.receive(reply, now: now))
   }
   func testSupersededAndForged() throws {
-    var exchange = ChatExchange()
+    var exchange = TextExchange()
     let stale = try callback(&exchange)
     let valid = try callback(&exchange)
     for s in [
@@ -40,8 +40,8 @@ final class ChatProviderTests: XCTestCase {
     XCTAssertNil(exchange.receive(try XCTUnwrap(URL(string: valid)), now: now))
   }
   func testFailures() throws {
-    var exchange = ChatExchange()
-    for (status, expected) in [("error", ChatExchange.Outcome.failed), ("cancel", .cancelled)] {
+    var exchange = TextExchange()
+    for (status, expected) in [("error", TextExchange.Outcome.failed), ("cancel", .cancelled)] {
       let url = try XCTUnwrap(
         URL(string: callback(&exchange, status: status) + "?result=secret&errorMessage=secret"))
       XCTAssertEqual(exchange.receive(url, now: now), expected)
@@ -55,7 +55,7 @@ final class ChatProviderTests: XCTestCase {
     XCTAssertFalse(exchange.waiting)
   }
   func testExplicitProviderAndPlainTextOnly() {
-    var exchange = ChatExchange()
+    var exchange = TextExchange()
     for q in [
       ChatRequest(provider: .off, name: "Ask", text: "Hi"),
       ChatRequest(provider: .apple, name: "Ask", text: "Hi"),

@@ -17,6 +17,7 @@ import SwiftUI
   private var debounce: Task<Void, Never>?
   private var deadline: Task<Void, Never>?
   private var tapped = false
+  private var requireFinal = false
   private var generation = UUID()
   private var activeSpeech: AVSpeechUtterance?
   private let cues = InteractionSounds()
@@ -33,10 +34,7 @@ import SwiftUI
     status = "Audio interrupted. Tap the mic to resume."
   }
   func cue(_ sound: InteractionSounds.Cue) { cues.play(sound) }
-  func stop() {
-    generation = UUID()
-    debounce?.cancel()
-    deadline?.cancel()
+  private func endCapture() {
     if tapped {
       engine.inputNode.removeTap(onBus: 0)
       tapped = false
@@ -44,6 +42,13 @@ import SwiftUI
     if engine.isRunning { engine.stop() }
     request?.endAudio()
     request = nil
+  }
+  func stop() {
+    generation = UUID()
+    requireFinal = false
+    debounce?.cancel()
+    deadline?.cancel()
+    endCapture()
     task?.cancel()
     task = nil
     let usingAudio = listening || speaking
@@ -58,17 +63,36 @@ import SwiftUI
     }
   }
   func finish() {
+    // A pause or button tap must never approve an incomplete transcript.
+    if requireFinal {
+      guard listening, tapped else { return }
+      endCapture()
+      let token = generation
+      deadline?.cancel()
+      deadline = Task {
+        try? await Task.sleep(for: .seconds(3))
+        if !Task.isCancelled && token == generation {
+          stop()
+          status = "No final decision received. Try again."
+        }
+      }
+      return
+    }
+    deliver()
+  }
+  private func deliver() {
     let value = interim.trimmingCharacters(in: .whitespacesAndNewlines)
     stop()
     cue(.muted)
     if !value.isEmpty { onText?(value) } else { status = "I didn’t hear a request." }
   }
-  func toggle() {
+  func toggle(requireFinal: Bool = false) {
     if listening {
       finish()
       return
     }
     stop()
+    self.requireFinal = requireFinal
     listening = true
     let token = generation
     Task {
@@ -103,7 +127,7 @@ import SwiftUI
         req.shouldReportPartialResults = true
         req.contextualStrings = [
           "Moot", "read my note", "list tasks", "read screenshot", "stop", "run once", "cancel",
-          "run shortcut", "walking directions",
+          "run shortcut", "walking directions", "translate", "now in",
         ]
         request = req
         let input = engine.inputNode
@@ -122,10 +146,15 @@ import SwiftUI
           let final = result?.isFinal == true
           Task { @MainActor in
             guard let self, token == self.generation else { return }
+            if error != nil && self.requireFinal {
+              self.stop()
+              self.status = "Couldn’t verify the decision. Try again."
+              return
+            }
             if let value {
               self.interim = value
               if final {
-                self.finish()
+                self.deliver()
                 return
               }
               self.debounce?.cancel()

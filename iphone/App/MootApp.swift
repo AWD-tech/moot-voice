@@ -146,7 +146,7 @@ struct Home: View {
   @Environment(\.colorScheme) private var color
   var status: String {
     if voice.listening { return model.capture.armed ? "Recording draft · 45s max" : "Listening" }
-    if model.waitingForChat { return "Waiting for Shortcuts" }
+    if model.waitingForShortcut { return "Waiting for Shortcuts" }
     if voice.speaking { return "Speaking" }
     if model.busy { return "Working" }
     return "Ready"
@@ -184,7 +184,7 @@ struct Home: View {
             "Microphone", "Start listening", "Talk to Moot",
           ])
           Text(status).font(.headline).foregroundStyle(.secondary)
-          if voice.speaking || voice.listening || model.busy || model.waitingForChat {
+          if voice.speaking || voice.listening || model.busy || model.waitingForShortcut {
             Button("Stop", systemImage: "stop.fill") { model.send("stop") }
               .controlSize(.large).buttonStyle(.bordered).accessibilityIdentifier("stop")
           }
@@ -385,7 +385,7 @@ struct Preferences: View {
           Toggle("Button sounds", isOn: $sounds)
           Toggle("Listen for confirmation", isOn: model.$voiceReview)
           Text(
-            "After a spoken request, listen again for “Run once” or “Cancel”. Nearby voices can also respond."
+            "After a spoken request, listen again for “Run once” or “Cancel”. With spoken replies on, Moot reads translation details aloud first. Nearby voices can also respond."
           ).font(.footnote)
           Slider(value: model.$speed, in: 0.3...0.62, step: 0.01) { Text("Speech rate") }
             .accessibilityLabel("Speech rate")

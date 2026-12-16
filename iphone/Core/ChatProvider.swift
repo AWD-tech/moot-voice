@@ -26,15 +26,21 @@ struct ChatRequest: Equatable {
   }
 }
 
-/// Only an explicitly reviewed chat ticket can return text. Other shortcuts discard output.
-struct ChatExchange {
+/// Only reviewed chat or translation tickets accept display text from Shortcuts.
+struct TextExchange {
   private var pending: ShortcutTicket?
   var waiting: Bool { pending != nil }
   mutating func cancel() { pending = nil }
   mutating func begin(_ question: ChatRequest, now: Date = Date()) -> URL? {
+    begin(question.valid ? question.action : nil, now: now)
+  }
+  mutating func begin(_ translation: TranslationRequest, now: Date = Date()) -> URL? {
+    begin(translation.valid ? translation.action : nil, now: now)
+  }
+  private mutating func begin(_ action: PhoneAction?, now: Date) -> URL? {
     pending = nil
     let ticket = ShortcutTicket(scheme: "moot-mobile", now: now)
-    guard question.valid, let url = ticket.launchURL(for: question.action) else { return nil }
+    guard let action, let url = ticket.launchURL(for: action) else { return nil }
     pending = ticket
     return url
   }
@@ -44,10 +50,10 @@ struct ChatExchange {
     var text: String {
       switch self {
       case .answer(let value): value
-      case .cancelled: "Chat cancelled."
-      case .failed: "Check the shortcut name, your sign-in and the app’s Shortcuts action."
-      case .empty: "No text returned. Make the provider’s answer the last output of your shortcut."
-      case .expired: "The chat request expired. Ask again."
+      case .cancelled: "Shortcut cancelled."
+      case .failed: "Check the shortcut name and its actions."
+      case .empty: "No text returned. Make the answer the last output of your shortcut."
+      case .expired: "The shortcut request expired. Ask again."
       }
     }
   }

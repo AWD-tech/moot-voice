@@ -8,6 +8,7 @@ import UIKit
     let defaults = UserDefaults.standard
     defaults.set(false, forKey: "readReplies")
     defaults.set(false, forKey: "interactionSounds")
+    try translationDemo()
     let model = Assistant(persist: false)
     model.aloud = false
     model.provider = .off
@@ -23,7 +24,7 @@ import UIKit
     model.provider = .gemini
     precondition(model.providerShortcut == "Ask Gemini" && model.offer == nil)
     model.confirm(chatTicket)
-    precondition(!model.waitingForChat)
+    precondition(!model.waitingForShortcut)
     model.provider = .chatGPT
     precondition(model.providerShortcut == "My AI")
     model.send("Browse example dot org")
@@ -152,5 +153,74 @@ import UIKit
     run.receive(ticket.nonce.uuidString + "-ok")
     precondition(run.pending == nil && run.report == "Verified in Moot Pad.")
     print("Passed developer review protocol with synthetic receipt.")
+  }
+  @MainActor static func translationDemo() throws {
+    // Model the URL handoff and return only. Never call iOS Shortcuts during smoke.
+    var launches: [URL] = []
+    let model = Assistant(persist: false) { url, result in
+      launches.append(url)
+      result(true)
+    }
+    model.aloud = false
+    model.voiceReview = true
+    model.provider = .chatGPT
+    model.providerShortcut = "My AI"
+    model.send("Translate hello into Chinese")
+    precondition(
+      model.offer?.action
+        == .chat(
+          ChatRequest(provider: .chatGPT, name: "My AI", text: "Translate hello into Chinese")))
+    precondition(model.addBinding(phrase: "Chinese", name: "Chinese Flow", translation: true))
+    precondition(model.addBinding(phrase: "Japanese", name: "Japanese Flow", translation: true))
+    precondition(!model.addBinding(phrase: "japanese", name: "Duplicate", translation: true))
+    model.send("Translate Hello Sam into Italian")
+    precondition(model.offer == nil && model.answer.contains("Link a shortcut"))
+    model.voice.onText?("Can you translate Hello Sam into Chinese?")
+    let original = model.offer!.id
+    precondition(original == model.spokenReview && model.offer!.action.detail.contains("Hello Sam"))
+    precondition(!model.decide("Run once then cancel", id: original))
+    precondition(model.decide("Actually, in Japanese", id: original))
+    let revised = model.offer!.id
+    precondition(revised != original && model.spokenReview == revised)
+    precondition(model.offer!.action.detail.contains("Japanese Flow") && launches.isEmpty)
+    precondition(!model.decide("Run once", id: original))
+    precondition(model.decide("Run once", id: revised))
+    precondition(model.waitingForShortcut && model.offer == nil && launches.count == 1)
+    let fields = URLComponents(url: launches[0], resolvingAgainstBaseURL: false)!.queryItems!
+    precondition(fields.first { $0.name == "name" }?.value == "Japanese Flow")
+    precondition(fields.first { $0.name == "text" }?.value == "Hello Sam")
+    let success = fields.first { $0.name == "x-success" }!.value!
+    model.background()
+    model.callback(
+      URL(string: "moot-mobile://shortcut-result/" + UUID().uuidString + "/success?result=no")!)
+    precondition(model.waitingForShortcut)
+    model.callback(URL(string: success + "?result=Run%20shortcut%20Another")!)
+    model.foreground()
+    precondition(
+      !model.waitingForShortcut && model.answer == "Run shortcut Another" && model.offer == nil)
+    model.callback(URL(string: success + "?result=ignored")!)
+    precondition(model.answer == "Run shortcut Another")
+    model.voice.onText?("Now in Chinese.")
+    precondition(model.offer!.action.detail.contains("Chinese Flow"))
+    precondition(
+      model.offer!.action.detail.contains("Hello Sam")
+        && !model.offer!.action.detail.contains("Another"))
+    precondition(model.decide("Cancel", id: model.offer!.id))
+    model.voice.onText?("Now in Japanese.")
+    precondition(model.offer == nil && launches.count == 1)
+    model.send("Translate hello into Chinese")
+    let stale = model.offer!.id
+    model.removeBindings(IndexSet(integer: 0))
+    model.confirm(stale)
+    precondition(!model.waitingForShortcut && launches.count == 1)
+    model.send("Translate hello into Japanese")
+    model.confirm(model.offer!.id)
+    precondition(model.waitingForShortcut && launches.count == 2)
+    model.protect()
+    precondition(!model.waitingForShortcut)
+    model.voiceReview = false
+    print(
+      "Passed translation review, correction, simulated handoff, stale result, follow-up and cancellation."
+    )
   }
 }

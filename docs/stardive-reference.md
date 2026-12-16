@@ -34,4 +34,6 @@ The [Moot phone build](../iphone/README.md) removes the embedded browser. A web 
 
 The ordinary app was installed on an iPhone 13. The last verified physical step for 0.4.1 was installation and version readback. There is no observed disconnected relaunch, native Calculator result, Google Translate change or ChatGPT draft from this build. The supervised driver was not running. Live voice, physical interruption, restart and loss of pairing still need device tests.
 
+The 0.5.0 source adds [reviewed translation shortcuts](../iphone/README.md#translate-and-change-languages-by-voice). It supports changing the target language while retaining the original text, before approval or after a matching result. The Catalyst test used a simulated callback. It provides no evidence of tapping Google Translate controls. A phone test needs two configured shortcuts, fresh confirmation for each language, observation of the returned text and a separate check of translation quality.
+
 For the repeat, stop the development session, unplug and reopen Moot. Ask for five times five, then specifically request Calculator. Record which app is visible at each step. A local answer, a shortcut handoff and verified native taps are separate outcomes. Use a disposable draft for any typing test and leave it unsent.

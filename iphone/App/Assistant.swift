@@ -31,48 +31,88 @@ import SwiftUI
   }
   @Published var settings = false
   @Published var showProviderSetup = false
-  @Published private(set) var waitingForChat = false
-  private var chat = ChatExchange()
-  private var chatExpiry: Task<Void, Never>?
+  @Published private(set) var waitingForShortcut = false
+  private var exchange = TextExchange()
+  private var shortcutExpiry: Task<Void, Never>?
   private var handoff = UUID()
-  private func endChat() {
-    chatExpiry?.cancel()
-    chatExpiry = nil
+  private var waitingTranslation: TranslationRequest?
+  private var recentTranslation: RecentTranslation?
+  private var forgetTranslation: Task<Void, Never>?
+  private func forgetSource() {
+    forgetTranslation?.cancel()
+    forgetTranslation = nil
+    recentTranslation = nil
+  }
+  private func rememberSource(_ source: String) {
+    forgetSource()
+    recentTranslation = RecentTranslation(source: source, returned: Date())
+    forgetTranslation = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(90))
+      if !Task.isCancelled { self?.forgetSource() }
+    }
+  }
+  private func endShortcut() {
+    shortcutExpiry?.cancel()
+    shortcutExpiry = nil
     handoff = UUID()
-    chat.cancel()
-    waitingForChat = false
+    waitingTranslation = nil
+    exchange.cancel()
+    waitingForShortcut = false
   }
   func callback(_ url: URL) {
     guard !busy, offer == nil, sheet == nil, !settings else { return }
-    if let response = chat.receive(url) {
-      endChat()
+    if let response = exchange.receive(url) {
+      let translation = waitingTranslation
+      endShortcut()
+      if let translation {
+        guard bindings.contains(translation.binding) else { return }
+        request = "\(translation.language) · \(translation.binding.name)"
+        if case .answer(let result) = response {
+          rememberSource(translation.source)
+          reply(result)
+        } else {
+          reply(response.text, read: false)
+        }
+        return
+      }
       request = provider == .other ? providerShortcut : provider.rawValue
       if case .answer = response { reply(response.text) } else { reply(response.text, read: false) }
       return
     }
-    guard !waitingForChat, let status = phone.handle(url) else { return }
+    guard !waitingForShortcut, let status = phone.handle(url) else { return }
     reply(status, read: false)
   }
   private func ask(_ question: ChatRequest) {
     guard provider == question.provider, providerShortcut == question.name,
-      UIApplication.shared.applicationState == .active, let url = chat.begin(question)
+      let url = exchange.begin(question)
     else {
       reply("Check the chat shortcut in Settings.", read: false)
       return
     }
+    launch(url)
+  }
+  private func translate(_ request: TranslationRequest) {
+    guard bindings.contains(request.binding), let url = exchange.begin(request) else {
+      reply("The translation shortcut changed. Ask again.", read: false)
+      return
+    }
+    waitingTranslation = request
+    launch(url)
+  }
+  private func launch(_ url: URL) {
     let id = UUID()
     handoff = id
-    waitingForChat = true
+    waitingForShortcut = true
     reply("Waiting for Shortcuts…", read: false)
-    chatExpiry = Task { [weak self] in
+    shortcutExpiry = Task { [weak self] in
       try? await Task.sleep(for: .seconds(120))
       guard let self, !Task.isCancelled, self.handoff == id else { return }
-      self.endChat()
-      self.reply(ChatExchange.Outcome.expired.text, read: false)
+      self.endShortcut()
+      self.reply(TextExchange.Outcome.expired.text, read: false)
     }
-    UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+    openShortcut(url) { [weak self] opened in
       guard let self, !opened, self.handoff == id else { return }
-      self.endChat()
+      self.endShortcut()
       self.reply("Couldn’t open Shortcuts. Check that it’s installed.", read: false)
     }
   }
@@ -110,14 +150,17 @@ import SwiftUI
     previous = []
   }
   @Published private(set) var bindings: [ShortcutBinding] = []
-  func canAdd(phrase: String, name: String) -> Bool {
-    guard let candidate = ShortcutBinding(phrase: phrase, name: name), bindings.count < 64 else {
+  func canAdd(phrase: String, name: String, translation: Bool = false) -> Bool {
+    guard let candidate = ShortcutBinding(phrase: phrase, name: name, translation: translation),
+      bindings.count < 64
+    else {
       return false
     }
     return !bindings.contains(where: { $0.phrase == candidate.phrase })
   }
-  func addBinding(phrase: String, name: String) -> Bool {
-    guard canAdd(phrase: phrase, name: name), let item = ShortcutBinding(phrase: phrase, name: name)
+  func addBinding(phrase: String, name: String, translation: Bool = false) -> Bool {
+    guard canAdd(phrase: phrase, name: name, translation: translation),
+      let item = ShortcutBinding(phrase: phrase, name: name, translation: translation)
     else { return false }
     cancel()
     bindings.append(item)
@@ -184,8 +227,20 @@ import SwiftUI
   }
   private var file: URL { URL.applicationSupportDirectory.appending(path: "MootWork.json") }
   private let persist: Bool
-  init(persist: Bool = true) {
+  typealias OpenShortcut = @MainActor (URL, @escaping @MainActor @Sendable (Bool) -> Void) -> Void
+  private let openShortcut: OpenShortcut
+  init(
+    persist: Bool = true,
+    openShortcut: @escaping OpenShortcut = { url, completion in
+      guard UIApplication.shared.applicationState == .active else {
+        completion(false)
+        return
+      }
+      UIApplication.shared.open(url, options: [:], completionHandler: completion)
+    }
+  ) {
     self.persist = persist
+    self.openShortcut = openShortcut
     if persist && FileManager.default.fileExists(atPath: file.path) {
       do {
         let state = try JSONDecoder().decode(Save.self, from: Data(contentsOf: file))
@@ -224,7 +279,11 @@ import SwiftUI
     return false
   }
   func cancel() {
-    endChat()
+    forgetSource()
+    interrupt()
+  }
+  private func interrupt() {
+    endShortcut()
     phone.invalidate()
     cancelLocal()
   }
@@ -255,10 +314,11 @@ import SwiftUI
   private var answerFromImage = false
   func background() {
     away = true
+    forgetSource()
     if !capture.leave(recording: voice.capturing) { cancelLocal() }
     clearImage()
     request = ""
-    answer = waitingForChat ? "Waiting for Shortcuts…" : "Ready"
+    answer = waitingForShortcut ? "Waiting for Shortcuts…" : "Ready"
     lastSpoken = ""
     previous = []
   }
@@ -267,7 +327,7 @@ import SwiftUI
       voice.finish()
       return
     }
-    cancel()
+    interrupt()
     selected = 0
     voice.toggle()
   }
@@ -280,6 +340,7 @@ import SwiftUI
   func send(_ raw: String) {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
+    let source = recentTranslation?.text(at: Date())
     cancel()
     input = ""
     selected = 0
@@ -290,6 +351,17 @@ import SwiftUI
     }
     if Request.parse(text) != .stop, let binding = ShortcutBinding.resolve(text, in: bindings) {
       review(.phone(binding))
+      return
+    }
+    // Existing chat users keep their selected provider until they opt into
+    // translation shortcuts. Never reroute a missing language to another service.
+    if bindings.contains(where: { $0.translationLanguage != nil }) || provider == .off,
+      let match = TranslationRequest.parse(text, bindings: bindings, previous: source)
+    {
+      switch match {
+      case .review(let request): review(.translation(request))
+      case .clarify(let message): reply(message)
+      }
       return
     }
     if let route = PhoneCommand.parse(text) {
@@ -430,6 +502,32 @@ import SwiftUI
     reply("Review this request before continuing.", read: false)
     offer = Approval(action: action, revision: revision, issued: Date())
   }
+  /// Decisions come from a second recording. A correction can propose a
+  /// different language, but always needs its own fresh review.
+  func decide(_ text: String, id: UUID) -> Bool {
+    guard let item = offer, item.id == id else { return false }
+    switch ShortcutBinding.normalize(text) {
+    case "run once": confirm(id)
+    case "cancel", "stop", "never mind", "nevermind":
+      cancel()
+      reply("Cancelled.", read: false)
+    default:
+      guard case .translation(let old) = item.action,
+        let match = TranslationRequest.parse(text, bindings: bindings, previous: old.source)
+      else { return false }
+      guard Approval.consume(&offer, id: id, revision: revision, now: Date()) != nil else {
+        reply("Review expired. Ask again.", read: false)
+        return true
+      }
+      switch match {
+      case .review(let changed):
+        review(.translation(changed))
+        if voiceReview { spokenReview = offer?.id }
+      case .clarify(let message): reply(message)
+      }
+    }
+    return true
+  }
   func confirm(_ id: UUID) {
     guard let action = Approval.consume(&offer, id: id, revision: revision, now: Date()) else {
       reply("Review expired. Ask again.")
@@ -437,6 +535,7 @@ import SwiftUI
     }
     voice.cue(.confirm)
     switch action {
+    case .translation(let translation): translate(translation)
     case .chat(let question): ask(question)
     case .destination(let destination):
       if case .draft(let kind, let text) = destination {

@@ -6,6 +6,7 @@ struct ControlView: View {
   @State private var phrase = ""
   @State private var shortcut = ""
   @State private var showBinding = false
+  @State private var translation = false
 
   var body: some View {
     NavigationStack {
@@ -60,7 +61,12 @@ struct ControlView: View {
         Section {
           ForEach(model.bindings) { binding in
             Button {
-              model.send(binding.phrase)
+              if let language = binding.translationLanguage {
+                model.selected = 0
+                if model.input.isEmpty { model.input = "Translate hello into " + language }
+              } else {
+                model.send(binding.phrase)
+              }
             } label: {
               VStack(alignment: .leading) {
                 Text(binding.phrase).foregroundStyle(.primary)
@@ -69,6 +75,9 @@ struct ControlView: View {
             }
           }.onDelete { model.removeBindings($0) }
           Button {
+            translation = false
+            phrase = ""
+            shortcut = ""
             showBinding = true
           } label: {
             Label("Add voice command", systemImage: "plus")
@@ -92,16 +101,40 @@ struct ControlView: View {
         .sheet(isPresented: $showBinding) {
           NavigationStack {
             Form {
-              Section("When I say") { TextField("Start my commute", text: $phrase) }
+              Picker("Command type", selection: $translation) {
+                Text("Exact phrase").tag(false)
+                Text("Translation").tag(true)
+              }.pickerStyle(.segmented)
+                .onChange(of: translation) { _, _ in phrase = "" }
+              Section(translation ? "Target language" : "When I say") {
+                TextField(translation ? "Japanese" : "Start my commute", text: $phrase)
+              }
               Section("Run my shortcut named") {
-                TextField("Morning route", text: $shortcut).autocorrectionDisabled()
+                TextField(translation ? "Translate to Japanese" : "Morning route", text: $shortcut)
+                  .autocorrectionDisabled()
               }
               Text(
                 "Each run needs a new confirmation. Your shortcut may share data or change settings."
               )
-              if model.bindings.contains(where: { $0.phrase == ShortcutBinding.normalize(phrase) })
+              if translation {
+                Section("Set up one shortcut per language") {
+                  Text(
+                    "In Shortcuts, translate Shortcut Input into your target language and return the translated text. Save it under the name above."
+                  )
+                  Link(
+                    "Create in Shortcuts", destination: URL(string: "shortcuts://create-shortcut")!)
+                  Text(
+                    "Say “Translate hello into Chinese”. Once it returns, try “Now in Japanese”. Both languages need a shortcut."
+                  )
+                }
+              }
+              if let item = ShortcutBinding(
+                phrase: phrase, name: shortcut, translation: translation),
+                model.bindings.contains(where: { $0.phrase == item.phrase })
               {
-                Text("That phrase is already in use.")
+                Text(
+                  translation
+                    ? "That language is already linked." : "That phrase is already in use.")
               }
             }.navigationTitle("Voice command").navigationBarTitleDisplayMode(.inline)
               .toolbar {
@@ -110,12 +143,13 @@ struct ControlView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                   Button("Save") {
-                    if model.addBinding(phrase: phrase, name: shortcut) {
+                    if model.addBinding(phrase: phrase, name: shortcut, translation: translation) {
                       phrase = ""
                       shortcut = ""
                       showBinding = false
                     }
-                  }.disabled(!model.canAdd(phrase: phrase, name: shortcut))
+                  }.disabled(
+                    !model.canAdd(phrase: phrase, name: shortcut, translation: translation))
                 }
               }
           }
@@ -197,6 +231,9 @@ struct SpeakDecision: View {
           voice.listening ? "Say “Run once” or “Cancel”" : "Speak confirmation",
           systemImage: voice.listening ? "waveform" : "mic")
       }.frame(minHeight: 44)
+      if case .translation = item.action {
+        Text("To change languages, say “Actually, in Japanese”.").font(.footnote)
+      }
       if !feedback.isEmpty || !voice.status.isEmpty {
         Text(voice.status.isEmpty ? feedback : voice.status).font(.footnote)
       }
@@ -208,10 +245,20 @@ struct SpeakDecision: View {
     }
     .task(id: item.id) {
       if model.spokenReview == item.id {
+        if case .translation(let translation) = item.action, model.aloud {
+          voice.speak(
+            "Translate into " + translation.language + " with " + translation.binding.name + ". "
+              + translation.source + ". Confirm, cancel or change the language after I finish.", rate: Float(model.speed))
+          while !Task.isCancelled && voice.speaking && Date().timeIntervalSince(item.issued) < 40 {
+            try? await Task.sleep(for: .milliseconds(100))
+          }
+        }
         try? await Task.sleep(for: .milliseconds(460))
-        if !Task.isCancelled && !voice.listening { listen() }
+        if !Task.isCancelled && !voice.listening && !voice.speaking && voice.status.isEmpty {
+          listen()
+        }
       }
-      try? await Task.sleep(for: .seconds(45))
+      try? await Task.sleep(for: .seconds(max(0, 45 - Date().timeIntervalSince(item.issued))))
       if !Task.isCancelled, model.offer?.id == item.id {
         voice.stop()
         model.cancel()
@@ -224,14 +271,10 @@ struct SpeakDecision: View {
     feedback = ""
     voice.onText = { text in
       guard phase == .active, model.offer?.id == item.id else { return }
-      switch ShortcutBinding.normalize(text) {
-      case "run once": model.confirm(item.id)
-      case "cancel", "stop", "never mind", "nevermind":
-        model.cancel()
-        model.reply("Cancelled.", read: false)
-      default: feedback = "No action taken. Say only “Run once” or “Cancel”."
+      if !model.decide(text, id: item.id) {
+        feedback = "No action taken. Say only “Run once” or “Cancel”."
       }
     }
-    voice.toggle()
+    voice.toggle(requireFinal: true)
   }
 }

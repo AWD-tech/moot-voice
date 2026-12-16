@@ -130,6 +130,7 @@ struct Snapshot: Equatable {
 
 enum External: Equatable {
   case phone(PhoneAction)
+  case translation(TranslationRequest)
   case chat(ChatRequest)
   case destination(PhoneCommand)
   case share(String)
@@ -138,6 +139,7 @@ enum External: Equatable {
   case replace(String)
   var title: String {
     switch self {
+    case .translation: "Run translation?"
     case .chat: "Send question?"
     case .destination(let action): action.title
     case .phone(let action): action.title
@@ -149,6 +151,7 @@ enum External: Equatable {
   }
   var detail: String {
     switch self {
+    case .translation(let request): request.detail
     case .chat(let question): question.detail
     case .destination(let action): action.detail
     case .phone(let action): action.detail

@@ -151,17 +151,26 @@ enum PhoneCommand: Equatable {
   }
 }
 
-/// Only an exact saved phrase can propose the user's named shortcut.
+/// Exact phrases and translation targets are separate opt-ins. Old bindings
+/// decode with a nil language and never start forwarding user input.
 /// Editing a binding cannot silently change an existing review.
 struct ShortcutBinding: Codable, Identifiable, Equatable {
   let id: UUID
   let phrase: String
   let name: String
+  let translationLanguage: String?
+
+  static func validLanguage(_ text: String) -> Bool {
+    text.count <= 48
+      && text.range(
+        of: #"^[\p{L}\p{M}]+(?:[ -][\p{L}\p{M}]+){0,3}$"#, options: .regularExpression) != nil
+      && PhoneCommand.safe(text)
+  }
   static func normalize(_ text: String) -> String {
     text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       .trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))
   }
-  init?(phrase: String, name: String) {
+  init?(phrase: String, name: String, translation: Bool = false) {
     let value = Self.normalize(phrase)
     let shortcut = name.trimmingCharacters(in: .whitespaces)
     guard PhoneCommand.safe(phrase), !value.isEmpty, value.count <= 100,
@@ -171,13 +180,18 @@ struct ShortcutBinding: Codable, Identifiable, Equatable {
       ].contains(value),
       PhoneAction.shortcut(name: shortcut, input: nil).valid
     else { return nil }
+    let target = phrase.trimmingCharacters(in: .whitespaces)
+    if translation && (!Self.validLanguage(target) || !Snapshot.canReadAloud(shortcut)) {
+      return nil
+    }
     id = UUID()
-    self.phrase = value
+    self.translationLanguage = translation ? target : nil
+    self.phrase = translation ? "translate … into " + value : value
     self.name = shortcut
   }
   static func resolve(_ text: String, in items: [Self]) -> PhoneAction? {
     guard PhoneCommand.safe(text) else { return nil }
-    let matches = items.filter { $0.phrase == normalize(text) }
+    let matches = items.filter { $0.translationLanguage == nil && $0.phrase == normalize(text) }
     guard matches.count == 1, let match = matches.first,
       Self(phrase: match.phrase, name: match.name) != nil
     else { return nil }
