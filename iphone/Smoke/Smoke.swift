@@ -18,6 +18,7 @@ import UIKit
     appControlDecisions()
     replyDraftDemo()
     try watchLearnDemo()
+    providerControlDemo()
     let model = Assistant(persist: false)
     model.aloud = false
     model.provider = .off
@@ -233,7 +234,11 @@ import UIKit
     for phrase in SocialExamples.requests {
       if let destination = PhoneCommand.parse(phrase) {
         precondition(destination.requiresInstalledApp)
-        check(phrase, review: .destination(destination))
+        var destinations: [PhoneCommand] = []
+        model.testSearch = { destinations.append($0) }
+        check(phrase)
+        precondition(destinations == [destination, destination])
+        model.testSearch = nil
       } else {
         check(phrase, answer: "pair App Control")
       }
@@ -271,7 +276,7 @@ import UIKit
     precondition(model.addBinding(phrase: "Open Calculator", name: "My Calculator"))
     check("Open Calculator", review: .phone(.shortcut(name: "My Calculator", input: nil)))
     model.voiceReview = false
-    print("Passed \(checked) standalone request cases via typed and injected transcripts. External actions stopped at review.")
+    print("Passed \(checked) typed and injected request cases with simulated searches and review checks.")
   }
 
   static func appControlDecisions() {
@@ -548,5 +553,51 @@ extension Smoke {
     ShortcutInbox.clear()
     precondition(ShortcutInbox.take(ready: true, active: true) == nil)
     print("Passed one-shot shortcut handoff, unlock, expiry, busy review and cancellation.")
+  }
+}
+
+extension Smoke {
+  @MainActor static func providerControlDemo() {
+    var launches: [URL] = []
+    let model = Assistant(persist: false) { url, done in launches.append(url); done(true) }
+    model.provider = .chatGPT
+    model.providerShortcut = "Ask ChatGPT"
+    model.aloud = false
+    var commands: [DeviceCommand] = []
+    model.testPlan = { commands.append($0) }
+    func request() -> String {
+      model.send("Bring Instagram to the foreground")
+      guard let review = model.offer, case .chat(let ticket) = review.action, ticket.planning else {
+        fatalError("Missing provider action review")
+      }
+      model.confirm(review.id)
+      let url = launches.last!
+      let fields = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+      precondition(fields.first { $0.name == "text" }?.value == ticket.text)
+      return fields.first { $0.name == "x-success" }!.value!
+    }
+    let first = request()
+    model.background()
+    model.callback(URL(string: first + "?result=1")!)
+    precondition(commands.isEmpty)
+    model.foreground()
+    precondition(commands == [.show(.instagram)])
+    model.callback(URL(string: first + "?result=1")!)
+    let second = request()
+    model.callback(URL(string: second + "?result=Open%20Messages")!)
+    let third = request()
+    model.cancel()
+    model.callback(URL(string: third + "?result=1")!)
+    let fourth = request()
+    model.provider = .grok
+    model.callback(URL(string: fourth + "?result=1")!)
+    precondition(commands == [.show(.instagram)])
+    let x = DeviceApp.x.bundle
+    let good: [String:JSONValue] = ["target":.string(x), "status":.string("liked")]
+    let check = DeviceCommand.finishVideo(.generation, UUID())
+    precondition(CalculatorSession.receipt(good, command: check).contains("as liked"))
+    precondition(!CalculatorSession.receipt(good, command: .inspectVideo(.generation)).contains("as liked"))
+    precondition(!CalculatorSession.receipt(["status":.string("liked")], command: check).contains("as liked"))
+    print("Passed simulated provider execution, delayed foreground, cancellation, replay, wrong action and unverified like.")
   }
 }

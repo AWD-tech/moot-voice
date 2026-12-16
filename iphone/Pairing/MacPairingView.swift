@@ -8,6 +8,7 @@ struct MacPairingView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var link = MacPairingLink()
     @State private var draft = ""
+    @AppStorage("lastTailnetPeer") private var savedPeer = ""
     @State private var tailscale = false
     @State private var address = ""
     @State private var port = ""
@@ -107,8 +108,19 @@ struct MacPairingView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Mac companion")
-        .onChange(of: tailscale) { _, _ in
-            if link.phase == .idle { address = ""; port = ""; link.stop("") }
+        .onAppear {
+            #if DEBUG && os(iOS)
+            let arguments = ProcessInfo.processInfo.arguments
+            if let i = arguments.firstIndex(of: "--moot-tailnet"), arguments.indices.contains(i+1),
+                let ip = TailnetAddress(arguments[i+1]) { savedPeer = ip.text }
+            #endif
+            if let peer = TailnetAddress(savedPeer) {
+                tailscale = true
+                address = peer.text
+            }
+        }
+        .onChange(of: tailscale) { _, value in
+            if link.phase == .idle { address = value ? savedPeer : ""; port = ""; link.stop("") }
         }
         .onDisappear {
             address = ""
@@ -134,7 +146,8 @@ struct MacPairingView: View {
         .onChange(of: link.savedNotes) { _, _ in draft = "" }
         #endif
         .onChange(of: link.phase) { _, phase in
-            if phase == .idle { draft = ""; address = ""; port = "" }
+            if phase == .paired && tailscale, let peer = TailnetAddress(address) { savedPeer = peer.text }
+            if phase == .idle { draft = ""; address = tailscale ? savedPeer : ""; port = "" }
         }
     }
 

@@ -4,7 +4,33 @@ struct ProviderSettings: View {
   @ObservedObject var model: Assistant
   @Environment(\.openURL) private var openURL
   @State private var shortcutUnavailable = false
+  @State private var routerKey = ""
+  @State private var invalid = false
   var body: some View {
+    Section {
+      if model.directActions {
+        Label("OpenRouter · Free models", systemImage: "checkmark.circle")
+        Button("Disconnect OpenRouter", role: .destructive) {
+          AutomationProvider.disconnect()
+          model.reloadActions()
+        }
+      } else {
+        DisclosureGroup("Connect OpenRouter") {
+          SecureField("OpenRouter API key", text: $routerKey)
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+          Button("Connect") {
+            invalid = !AutomationProvider.store(routerKey.trimmingCharacters(in: .whitespacesAndNewlines))
+            routerKey = ""
+            if !invalid { model.reloadActions() }
+          }.disabled(routerKey.isEmpty)
+          if invalid { Text("Check the key and unlock this iPhone.") }
+        }
+      }
+    } header: {
+      Text("Background actions")
+    } footer: {
+      Text("Free models only. Sends the action request, a matching X caption or text from a screenshot you request. The key stays in this iPhone’s Keychain. Other voices can trigger actions.")
+    }
     Section {
       Picker("Provider", selection: $model.provider) {
         ForEach(ChatProvider.allCases.filter { $0 != .apple || model.available }) { provider in
@@ -35,11 +61,11 @@ struct ProviderSettings: View {
         }.disabled(!model.input.isEmpty || model.providerShortcut.isEmpty)
       }
     } header: {
-      Text("Chat provider")
+      Text("Chat and reply provider")
     } footer: {
       if model.provider.external {
         Text(
-          "Requires a compatible action in your signed-in app. Each question needs your approval. Only the displayed text goes to the shortcut. Your plan’s usage limits apply."
+          "When OpenRouter is disconnected, this shortcut can also help plan actions after review."
         )
       } else if model.provider == .apple {
         Text("Questions stay on this iPhone.")
@@ -82,7 +108,7 @@ struct SystemAccessGuide: View {
       }
       Section("While switching apps") {
         Text(
-          "In Talk, choose Record a voice draft. Start speaking before switching apps. Return to review and send. Silence, interruption or 45 seconds ends recording. Locking can discard the draft."
+          "In Talk, tap + and choose Record a voice draft. Start speaking before switching apps. Return to review and send. Silence, interruption or 45 seconds ends recording. Locking can discard the draft."
         )
       }
       Section("Without a computer") {

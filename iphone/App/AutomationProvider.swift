@@ -1,0 +1,80 @@
+import Foundation
+import CryptoKit
+import Security
+
+/// Direct automation traffic is independent of the optional chat shortcut.
+enum AutomationProvider {
+  private static var query: [String: Any] {
+    [kSecClass as String: kSecClassGenericPassword,
+     kSecAttrService as String: "org.mootvoice.mobile.automation",
+     kSecAttrAccount as String: "openrouter-free",
+     kSecAttrSynchronizable as String: false]
+  }
+  static func read() -> String? {
+    #if MOOT_SMOKE || targetEnvironment(macCatalyst)
+    return nil
+    #else
+    var request = query
+    request[kSecReturnData as String] = true
+    var item: CFTypeRef?
+    guard SecItemCopyMatching(request as CFDictionary, &item) == errSecSuccess,
+          let data = item as? Data else { return nil }
+    return String(data: data, encoding: .utf8)
+    #endif
+  }
+  static func store(_ key: String) -> Bool {
+    guard key.hasPrefix("sk-or-"), (24...240).contains(key.utf8.count),
+          key.utf8.allSatisfy({ $0 > 32 && $0 < 127 }) else { return false }
+    #if MOOT_SMOKE || targetEnvironment(macCatalyst)
+    return false
+    #else
+    var values = query
+    values[kSecValueData as String] = Data(key.utf8)
+    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    let status = SecItemAdd(values as CFDictionary, nil)
+    if status == errSecDuplicateItem {
+      return SecItemUpdate(query as CFDictionary, [kSecValueData as String: Data(key.utf8)] as CFDictionary) == errSecSuccess
+    }
+    return status == errSecSuccess
+    #endif
+  }
+  static func disconnect() {
+    #if !MOOT_SMOKE && !targetEnvironment(macCatalyst)
+    SecItemDelete(query as CFDictionary)
+    #endif
+  }
+
+  private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+      willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+      completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+  }
+
+  static func decide(_ plan: PhonePlan, key: String) async throws -> String {
+    guard plan.prompt.count <= 500, Snapshot.canReadAloud(plan.prompt) else { throw URLError(.badURL) }
+    var request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!)
+    request.httpMethod = "POST"
+    request.timeoutInterval = 20
+    request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try JSONSerialization.data(withJSONObject: [
+      "model":"openrouter/free", "max_tokens":640,
+      "messages":[["role":"user","content":plan.prompt]],
+      "reasoning":["effort":"none","exclude":true] as [String:Any]
+    ])
+    let config = URLSessionConfiguration.ephemeral
+    config.urlCache = nil
+    config.httpCookieStorage = nil
+    config.urlCredentialStorage = nil
+    let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    defer { session.invalidateAndCancel() }
+    let (body, response) = try await session.data(for: request)
+    try Task.checkCancellation()
+    guard (response as? HTTPURLResponse)?.statusCode == 200, body.count <= 65536,
+      let fields = try JSONSerialization.jsonObject(with: body) as? [String:Any],
+      let choices = fields["choices"] as? [[String:Any]], choices.count == 1,
+      let message = choices.first?["message"] as? [String:Any],
+      let value = message["content"] as? String else { throw URLError(.badServerResponse) }
+    return value.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+}

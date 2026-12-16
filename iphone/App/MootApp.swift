@@ -59,6 +59,14 @@ struct Root: View {
       }.tabItem { Label("Phone", systemImage: "iphone") }.tag(3)
     }
     .safeAreaInset(edge: .top, spacing: 0) { WatchLearnBanner(model: model) }
+    #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst) && !targetEnvironment(simulator) && !MOOT_SMOKE
+    .task {
+      if await AutomationProvider.importOnRequest() {
+        model.reloadActions()
+        model.answer = "OpenRouter connected for actions."
+      }
+    }
+    #endif
     .onChange(of: model.selected) { _, value in
       if value == 1 { model.learning.record(.tasks) }
       if value == 3 && model.calculator.pendingReview != nil { return }
@@ -70,7 +78,7 @@ struct Root: View {
         model.foreground()
         shortcut()
       }
-      if value == .inactive { model.stopHandsFree(); model.calculator.pauseChecks() }
+      if value == .inactive { model.calculator.pauseChecks() }
       if value == .background {
         ShortcutInbox.clear()
         model.background()
@@ -172,7 +180,7 @@ struct Root: View {
 
 enum SocialExamples {
   static let requests = [
-    "Search YouTube for street photography", "Search Reddit for mechanical keyboards",
+    "Scroll YouTube Shorts", "Scroll X", "Search YouTube for street photography", "Search Reddit for mechanical keyboards",
     "Open Instagram", "Search Pinterest for poster design", "Search GitHub for SwiftUI",
     "Open Twitch", "Open Discord"
   ]
@@ -227,11 +235,11 @@ struct Home: View {
           ])
           Text(status).font(.headline).foregroundStyle(.secondary)
           if model.handsFree || (!voice.speaking && !voice.listening && !model.busy && model.input.isEmpty) {
-            Button(model.handsFree ? "Stop listening" : "Keep listening in Moot") {
+            Button(model.handsFree ? "Stop listening" : "Keep listening across apps") {
               if model.handsFree { model.talk() } else { model.startHandsFree() }
             }.buttonStyle(.bordered).controlSize(.small)
             if model.handsFree {
-              Text("Say “Hey Moot” first. Ends when you leave Talk.")
+              Text("Say “Hey Moot” first. Say “Stop listening” to end.")
                 .font(.footnote).foregroundStyle(.secondary)
             }
           }
@@ -287,33 +295,6 @@ struct Home: View {
                 }
               }
             }
-            suggestion("Record a voice draft", icon: "waveform.badge.mic") {
-              showRecordingInfo = true
-            }.disabled(!model.input.isEmpty)
-              .confirmationDialog(
-                "Record one voice draft?", isPresented: $showRecordingInfo,
-                titleVisibility: .visible
-              ) {
-                Button("Start recording") { model.startDraft() }
-                Button("Cancel", role: .cancel) {}
-              } message: {
-                Text(
-                  "Recording can continue after switching apps for up to 45 seconds. Return to Moot to stop or send. Nothing runs automatically."
-                )
-              }
-            suggestion("Draft a reply", icon: "bubble.left.and.text.bubble.right") {
-              model.send("Draft a reply")
-            }.disabled(!model.input.isEmpty)
-            suggestion("Choose a screenshot", icon: "photo") { model.choose() }
-            suggestion("Phone actions", icon: "iphone") { model.selected = 3 }
-            suggestion("Add a task", icon: "plus.circle") {
-              model.input = "Add task "
-              keyboard = true
-            }
-            suggestion("Take a note", icon: "square.and.pencil") {
-              model.input = "Note "
-              keyboard = true
-            }
           }.padding(.top, 6)
         }
       }.padding(.horizontal, 22).frame(maxWidth: 610).frame(maxWidth: .infinity)
@@ -329,8 +310,27 @@ struct Home: View {
     }
     .safeAreaInset(edge: .bottom) {
       HStack {
+        Menu {
+          Button("Choose a screenshot", systemImage: "photo") { model.choose() }
+          Button("Draft a reply", systemImage: "bubble.left.and.text.bubble.right") {
+            model.send("Draft a reply")
+          }.disabled(!model.input.isEmpty)
+          Button("Record a voice draft", systemImage: "waveform.badge.mic") {
+            showRecordingInfo = true
+          }.disabled(!model.input.isEmpty)
+        } label: {
+          Image(systemName: "plus").font(.title3.weight(.medium)).frame(width: 44, height: 44)
+        }
+        .tint(.primary).accessibilityLabel("Attachments and drafts")
+        .disabled(voice.listening || model.busy || model.waitingForShortcut)
+        .confirmationDialog("Record one voice draft?", isPresented: $showRecordingInfo, titleVisibility: .visible) {
+          Button("Start recording") { model.startDraft() }
+          Button("Cancel", role: .cancel) {}
+        } message: {
+          Text("Recording can continue for up to 45 seconds after switching apps. Return to Moot to review your draft. Nothing runs automatically.")
+        }
         TextField("Ask Moot", text: $model.input, axis: .vertical).lineLimit(1...4)
-          .focused($keyboard).font(.body).padding(.leading, 18).accessibilityIdentifier("request")
+          .focused($keyboard).font(.body).autocorrectionDisabled().accessibilityIdentifier("request")
         Button {
           keyboard = false
           voice.cue(.send)
@@ -344,17 +344,7 @@ struct Home: View {
         .padding(.horizontal, 16).padding(.vertical, 10).frame(maxWidth: 650)
     }
   }
-  func suggestion(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      HStack(spacing: 12) {
-        Image(systemName: icon).frame(width: 24)
-        Text(title).multilineTextAlignment(.leading)
-        Spacer()
-        Image(systemName: "chevron.right").font(.footnote.weight(.medium)).foregroundStyle(
-          .secondary)
-      }.padding(.horizontal, 14).frame(minHeight: 48)
-    }.tint(.primary).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 17))
-  }
+
 }
 
 private struct ReplyEditor: View {
@@ -526,10 +516,10 @@ struct Preferences: View {
         }
         Section("Messages") {
           Toggle("Use my send shortcut", isOn: model.$useSendShortcut)
-          Text("For “Open iMessage, respond to Alex with I’m on my way and send”. Otherwise, review a prefilled draft and press Send in Messages.")
+          Text("When enabled, saying “Text Alex saying I’m on my way and send” in Moot can send immediately. Other voices can trigger it. Without “and send”, review the draft in Messages.")
           DisclosureGroup("Set up a trusted shortcut") {
             Text("In Shortcuts, create Moot Send Message. Get Dictionary from Shortcut Input. Get the values for recipient and message separately. Use Send Message with the message value as text and the recipient value as the only destination. Check both values with a preview before enabling this option.")
-            Text("Only enable this for a shortcut you trust. After your confirmation, it receives the number and text and may send immediately. Moot can’t inspect it or check delivery.")
+            Text("Only enable this for a shortcut you trust. It receives the number and text and may send immediately. Moot can’t inspect it or check delivery.")
           }
         }.font(.callout)
         Section("Try saying") {

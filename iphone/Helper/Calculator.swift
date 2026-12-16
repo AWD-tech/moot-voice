@@ -4,6 +4,9 @@ import Vision
 // Only the dedicated development runner links this. Never accept coordinates,
 // a URL, an arbitrary bundle identifier or text to type. Return a status, never screen content.
 enum CalculatorTrial {
+  // One use, same helper session, same post. No caption, URL or token in logs.
+  private static var candidate: (owner: String, id: UUID, topic: VideoTopic, identity: String, until: ContinuousClock.Instant)?
+
   static func run(_ params: [String: JSONValue]?) -> [String: JSONValue] {
     var target = ""
     func receipt(_ status: String) -> [String: JSONValue] {
@@ -13,13 +16,11 @@ enum CalculatorTrial {
     }
     guard Thread.isMainThread, let token = params?["operation"]?.stringValue, token.utf8.count < 512,
       let data = Data(base64Encoded: token),
-      let command = try? JSONDecoder().decode(DeviceCommand.self, from: data),
-      command.valid, let sessionID = params?["__mootSessionID"]?.stringValue,
+      let sessionID = params?["__mootSessionID"]?.stringValue,
       let expires = Double(params?["__mootExpiresAt"]?.stringValue ?? ""), expires.isFinite,
       let sent = Double(params?["sent"]?.stringValue ?? ""),
       (0..<4).contains(Date().timeIntervalSince1970 - sent),
-      !LockStateMonitor.shared().isLocked,
-      XCUIApplication(bundleIdentifier: "org.mootvoice.mobile").state == .runningForeground
+      !LockStateMonitor.shared().isLocked
     else { return receipt("blocked") }
     let deadline = ContinuousClock.now + .seconds(17)
     func authorized() -> Bool {
@@ -31,10 +32,58 @@ enum CalculatorTrial {
         }
     }
     guard authorized() else { return receipt("blocked") }
+    if params?["profile"]?.stringValue == "check" {
+      guard let task = try? JSONDecoder().decode(ProfileTask.self, from: data) else { return receipt("blocked") }
+      let proof = params?["proof"]?.stringValue.flatMap(UUID.init(uuidString:))
+      return ProfileTrial.run(task, owner: sessionID, proof: proof, authorized: authorized)
+    }
+    if let live = params?["live"]?.stringValue {
+      guard let id = UUID(uuidString: live),
+        let operation = try? JSONDecoder().decode(LiveCommand.self, from: data),
+        let destination = operation.target else { return receipt("blocked") }
+      target = destination.bundle
+      return receipt(LiveTrial.run(operation, owner: sessionID, token: id, authorized: authorized))
+    }
+    guard let command = try? JSONDecoder().decode(DeviceCommand.self, from: data),
+      command.valid, XCUIApplication(bundleIdentifier: "org.mootvoice.mobile").state == .runningForeground,
+      authorized() else { return receipt("blocked") }
+    let previous = candidate
+    candidate = nil
     target = command.app.bundle
     let app = XCUIApplication(bundleIdentifier: command.app.bundle)
     app.activate()
     guard app.wait(for: .runningForeground, timeout: 3) else { return receipt("unverified") }
+    switch command {
+    case .instagramScroll:
+      return receipt(FeedTrial.instagram(app, authorized: authorized))
+    case .shorts(let count), .xFeed(let count):
+      return receipt(FeedTrial.run(app, shorts: command.app == .youtube, count: count, authorized: authorized))
+    case .inspectVideo(let topic):
+      var found: (String, String)?
+      let status = FeedTrial.run(app, shorts: false, count: 3, topic: topic,
+        inspect: { found = ($0, $1) }, authorized: authorized)
+      guard status == "candidate", let (identity, caption) = found, authorized(),
+        app.state == .runningForeground else { return receipt(status) }
+      let id = UUID()
+      let moot = XCUIApplication(bundleIdentifier: "org.mootvoice.mobile")
+      moot.activate()
+      guard moot.wait(for: .runningForeground, timeout: 2), authorized() else { return receipt("blocked") }
+      candidate = (sessionID, id, topic, identity, .now + .seconds(90))
+      var result = receipt(status)
+      result["candidate"] = .string(id.uuidString)
+      result["caption"] = .string(String(caption.prefix(280)))
+      return result
+    case .finishVideo(let topic, let id):
+      guard let old = previous, old.owner == sessionID, old.topic == topic, old.id == id,
+            old.until > .now, authorized() else { return receipt("postUnverified") }
+      return receipt(SpecificLike.video(app, topic: topic, expected: old.identity,
+        authorized: { authorized() && old.until > .now }) ?? "postUnverified")
+    case .likeVideo(let topic):
+      return receipt(FeedTrial.run(app, shorts: false, count: 3, topic: topic, authorized: authorized))
+    case .likePost(let post):
+      return receipt(SpecificLike.run(app, post: post, authorized: authorized))
+    default: break
+    }
     // An open-only request is complete when the named app remains in
     // front. Do not traverse messages or other private content just to
     // report foreground state. No further input is authorized here.

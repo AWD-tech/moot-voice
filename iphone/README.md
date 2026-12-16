@@ -6,13 +6,14 @@ Use **Talk** to type or speak, **Phone** for app actions and shortcut phrases, a
 
 In **Talk**, swipe across the suggested requests. Tap one to edit it before submitting. The same examples appear in **Phone** and **Settings**.
 
+- “Scroll YouTube Shorts” or “Scroll X twice”
 - “Search YouTube for street photography”
 - “Search Reddit for mechanical keyboards”
 - “Search Pinterest for poster design”
 - “Search GitHub for SwiftUI”
 - “Open Instagram”, “Open Twitch” or “Open Discord”
 
-Searches require review and use the installed app’s universal link. An app can decline a link or open its home page. Check the results in the target app. Moot does not switch to a browser or interact with posts. App launches use paired App Control or a linked shortcut.
+Direct app searches open a universal link without another tap. Requests received through an external shortcut and potentially sensitive queries still require review. An app can decline a link or open its home page. Check the results in the target app. Moot does not switch to a browser or interact with posts. App launches use paired App Control or a linked shortcut.
 
 ## Install and use Moot
 
@@ -24,7 +25,7 @@ The ordinary development app needs a provisioned iPhone, signing and Developer M
 | Tap another app’s controls | Use [Apple Voice Control](https://support.apple.com/guide/iphone/use-voice-control-iph2c21a3c88/ios) for visible controls. | Enable it under Accessibility. iOS handles those gestures. Moot cannot inspect or verify them. |
 | Keep an entry point visible | In Phone → Hands-free access, follow the [AssistiveTouch](https://support.apple.com/guide/iphone/use-assistivetouch-iph96b21954/ios) setup. Assign a shortcut if offered, or use Siri. | Requires user setup. The floating button belongs to iOS. Moot has no permanent overlay above other apps. |
 | Speak from another app | Say “Siri, talk to Moot” or set up [Vocal Shortcuts](https://support.apple.com/guide/iphone/use-vocal-shortcuts-iph7f242ea2c/27/ios/27). | iOS listens for the wake phrase and opens Moot. Unlock and grant microphone and speech permissions. |
-| Finish a sentence while switching apps | Tap **Record a voice draft**, approve recording and wait for the mic to start. Speak and switch apps. Return to review your words before sending. | One local utterance, up to 45 seconds. Silence, lock, audio interruptions and iOS suspension can stop capture. No automatic background execution. |
+| Finish a sentence while switching apps | Tap **+ → Record a voice draft**, approve recording and wait for the mic to start. Speak and switch apps. Return to review your words before sending. | One local utterance, up to 45 seconds. Silence, lock, audio interruptions and iOS suspension can stop capture. No automatic background execution. |
 | Run supervised UI tests | An Xcode test can open selected apps and interact with specified controls. | Requires a separate signed test runner and a live supervised session. The standard build excludes the test runner. |
 
 [Apple’s app sandbox](https://support.apple.com/guide/security/sec15bfe098e/web) limits access to other apps. Microphone access and the [audio background mode](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/record) do not grant unlimited execution or permission to control other apps. Setup is optional. No accessibility setting is changed by Moot.
@@ -33,9 +34,11 @@ The ordinary development app needs a provisioned iPhone, signing and Developer M
 
 From another app, say **“Siri, talk to Moot”**. Unlock if asked, then speak when Moot starts listening. **“Siri, ask Moot”** takes one request through Siri. The second route can only prepare a message draft, even when the words include “and send”. It cannot approve a pending review. You can also assign the Talk to Moot action to an [iOS Vocal Shortcut](https://support.apple.com/guide/iphone/use-vocal-shortcuts-iph7f242ea2c/ios).
 
-In **Talk → Keep listening in Moot**, begin each request with “Hey Moot”. Say “Stop listening” to end. This is a series of on-device recordings while Talk is active. It pauses for replies and ends on review, switching apps, lock or interruption. Start it again when ready. iOS handles activation on other screens.
+Moot automatically chooses an available on-device recognizer using iOS language and region preferences, with English command vocabulary. It checks final alternatives for a few common app-name transcription errors. This does not identify a speaker’s accent or translate commands.
 
-Moot listens for up to 45 seconds per recording. When iOS allows Live Activities, the Lock Screen can show the listening status and remaining time. It contains no transcript. Recording may end early.
+In **Talk → Keep listening across apps**, say “Hey Moot, open X”, then “Hey Moot, scroll”, “Hey Moot, like this post” or “Hey Moot, open Messages”. Say “Stop listening” to end. Pause stops local waiting. It cannot undo an action already dispatched or pause another app’s player. The helper checks the last foreground app before acting. Switching independently or ten minutes of inactivity can break that chain. Start again in Moot. This session requires a running helper for cross-app controls. Audio stays on device. A lock, loss of microphone input, audio interruption or iOS suspension may end the session. Nearby voices can trigger commands.
+
+Single requests and **Talk → + → Record a voice draft** last up to 45 seconds. The hands-free session rotates on-device speech requests. It never starts on reboot. **+** also contains screenshot selection and reply drafting. Tasks and notes live in **Work**, and app controls live in **Phone**.
 
 Choose **Juno** or **Mira** in Settings. Moot reads English replies locally with [Underdog Woof](https://underdog.ai). Long answers render in sections. If Woof cannot speak a reply, it stays on screen. There is no system voice fallback.
 
@@ -59,33 +62,44 @@ The helper remembers one client. Approving a new pairing replaces the previous o
 
 ### Supported actions
 
-Start each request with Moot open and the iPhone unlocked. App Control recognizes [43 apps](Lab/DeviceCommand.swift). Install the one you want to open. App versions, screen layout and language can affect verification.
+Start in Moot with the iPhone unlocked. App Control recognizes [43 apps](Lab/DeviceCommand.swift). Install the one you want to open. App versions, screen layout and language can affect verification.
 
 | Request | What to expect while connected |
 | --- | --- |
+| “Scroll YouTube Shorts” or “Scroll X” | Request two swipes. Say “once”, “twice” or “three times” for a specific count. Start on X Home or a YouTube screen with the Shorts tab. Leaving the app, locking or losing verification stops the session. |
+| “Scroll X and like any video that has to do with AI video generation” | Looks for one matching post with a video and an available Like button. If the helper sees only a window it tries one native scroll and stops without a blind tap. |
+| “Like X post” followed by a canonical `https://x.com/handle/status/123` link | Check the post link and signed-in account, then choose **Like this post**. No batch likes. The helper requires an exact native post identifier, author and unambiguous button. If the app does not expose those details, finish manually. |
 | “Open Calculator” or “5 times 5 in Calculator” | Runs directly after pairing. For arithmetic, start with Calculator showing only 0. Moot Trial checks the expression and result as it presses keys. It supports addition, multiplication and exact division of two whole numbers from 1 through 999. “Five times five” on its own stays inside Moot. |
-| “Show Stopwatch” | Tap **Confirm** in Phone within 30 seconds. Clock can switch to Stopwatch, World Clock, Alarms or Timers. Selecting a tab does not start a timer or change alarms. |
-| “Open Google Translate” or “Open Clock” | Confirm each launch in Phone within 30 seconds. Choose **Cancel** to decline. Leaving Moot during review cancels it. The helper checks whether the requested app came to the foreground. |
+| “Show Stopwatch” | Clock can switch to Stopwatch, World Clock, Alarms or Timers. Selecting a tab does not start a timer or change alarms. |
+| “Open Google Translate” or “Open Clock” | Run immediately when paired. The helper checks whether the requested app came to the foreground. |
 
-Other than Calculator and Clock, the helper can only open these apps.
+The paired helper can open these apps. Additional in-app actions are limited to the cases described above.
 
 - **Apple apps** include Calendar, Reminders, Notes, Maps, Safari, Photos, Music, App Store, Books, Compass, Podcasts, Translate, Apple TV, Weather and Messages (iMessage).
 - **Social and messaging apps** include Instagram, Reddit, X (Twitter), Threads, Facebook, Messenger, TikTok, Snapchat, Discord, WhatsApp, Telegram, Twitch and LinkedIn.
 - **Other apps** include Chrome, Firefox, Google Maps, Google Translate, ChatGPT, Claude, Gemini, Perplexity, GitHub, Spotify, YouTube, YouTube Music and Netflix.
 
-Say “Open Discord” or “Open Instagram” to request a launch. Naming a social app alone leaves it closed. With **Settings → Listen for confirmation** enabled, a spoken App Control request can start a separate recording for review. Say “Run once” or “Confirm” to approve, or “Cancel” to decline. Questions and combined instructions do not approve an action. Nearby speech can count as a decision.
+Say “Open Discord” or “Open Instagram” to request a launch. Naming a social app alone leaves it closed. Opening apps, switching Clock tabs and scrolling start directly. A typed direct link gets a separate review. An explicit spoken command for a specific post can run after target checks. With **Settings → Listen for confirmation** enabled, eligible requests can start a separate recording for review. Say “Run once” or “Confirm” to approve, or “Cancel” to decline. Questions and combined instructions do not approve an action. Nearby speech can count as a decision.
 
-App Control cannot type a draft, send a message, change a translation language or tap arbitrary controls. For a launch, the helper checks only that the requested app stays in front. It does not read conversations or feeds. For Clock and Calculator controls, it stops on unexpected prompts or a lock. Moot Trial may use on-device text recognition to read the Calculator display. The helper returns the outcome and app identifier to Moot. If verification fails or times out, inspect the app before retrying. A key may already have been pressed.
+App Control cannot type a draft, send a message, change a translation language or tap arbitrary controls. For a launch, the helper checks only that the requested app stays in front. An explicit scroll request checks visible accessibility labels and may use local image recognition to confirm feed changes. Feed checks run locally. For an explicit topic Like with a provider selected, Moot may offer a matching caption for review before sharing it with that provider. For Clock and Calculator controls, it stops on unexpected prompts or a lock. Moot Trial may use on-device text recognition to read the Calculator display. The helper returns the outcome and app identifier to Moot. If verification fails or times out, inspect the app before retrying. A key may already have been pressed.
+
+## Background actions
+
+**Settings → Background actions → Connect OpenRouter** accepts an OpenRouter key. The iPhone keeps it in its own Keychain and requests only `openrouter/free`. Disconnect removes the saved credential. This setting is separate from the chat provider. Connecting sends supported action requests to OpenRouter. A topic check can include up to 280 characters of the visible X caption. A request explicitly referencing a chosen screenshot can include up to 90 characters of extracted text. Private codes and sensitive-looking inputs are filtered locally. No account password, raw screenshot, contact list or pairing key is sent by the planner.
+
+Try “Bring Instagram to the foreground”, “Find @nasa on Instagram”, or “Scroll Instagram”. For a verified profile, a request such as “Find NASA’s Instagram and like the first 2 posts” triggers an account check. The provider has to recognize the account, the helper has to read the exact handle and badge, and the provider has to confirm that evidence. The helper rechecks the grid before a tap and looks for an Unlike state afterwards. If it cannot read the posts, it stops. Only the first requested positions count, including already-liked items. The helper can time out before completing a request. Live results appear below.
 
 ## Use your signed-in AI app
 
 1. Sign in to the provider’s iPhone app. Check that Shortcuts offers an action that accepts a question and returns text, for example [Ask Claude](https://support.claude.com/en/articles/10263469-use-claude-app-intents-shortcuts-and-widgets-on-ios).
-2. Open Moot → Settings → Chat provider. Choose the provider and enter the name of an existing shortcut, or select **Create in Shortcuts**. Set the question to **Shortcut Input**, return the response as text and save with that exact name. Provider names are presets. Availability depends on the installed app and account.
+2. Open Moot → Settings → Chat and reply provider. Choose the provider and enter the name of an existing shortcut, or select **Create in Shortcuts**. Set the question to **Shortcut Input**, return the response as text and save with that exact name. Provider names are presets. Availability depends on the installed app and account.
 3. Return to Moot, choose **Try a question**, send it and review the shortcut name and text before approval. Each question sends only that text. Inspect the shortcut yourself because it can have additional actions. Your provider’s usage limits apply.
 
-Moot receives text through [Shortcuts callbacks](https://support.apple.com/guide/shortcuts/use-x-callback-url-apdcd7f20a6f/ios). The callback is matched to one pending request and expires after two minutes. Stop, another command or a new process invalidates it. Chat, translation and reply suggestions can accept text. Moot never executes a response. No subscription password or API key goes into Moot. On-device chat remains optional on compatible phones.
+Moot receives text through [Shortcuts callbacks](https://support.apple.com/guide/shortcuts/use-x-callback-url-apdcd7f20a6f/ios). The callback is matched to one pending request and expires after two minutes. Stop, another command or a new process invalidates it. For chat, translation and reply drafts the answer is text only. For supported ambiguous navigation requests, the provider selects one action from a locally scoped list. Try “Bring Instagram to the foreground”. If you explicitly reference an attached screenshot, the review may include up to 90 characters of locally read text. For X video review only the proposed caption goes into the prompt, with no screenshot or session token. The helper binds the candidate to its session and rechecks the same native card before tapping once. Only an in-range action number works. Instructions, unknown choices and stale responses are discarded. Planning expires in 90 seconds. The helper still needs readable UI. A provider cannot recover an invisible feed. Shortcuts use the account signed into the selected app. On-device chat remains optional on compatible phones.
 
 ## Draft a reply
+
+Open **Talk → + → Draft a reply**.
 
 1. Say “Reply saying I’ll call later” to review your words for Messages. Or choose **Talk → Draft a reply** and enter the message you want to answer. You can also say “They said Coffee tomorrow?” while editing or choose a line from a screenshot you selected. Moot cannot read an unseen conversation.
 2. For a suggestion, select **Suggest a reply** or say “Help me reply to Coffee tomorrow?” An external provider requires review of the shortcut and prompt, including the supplied message. A compatible on-device model can also suggest text. Edit the result before using it.
@@ -97,18 +111,18 @@ Use a short line without passwords or codes. Leaving Moot or locking the phone c
 
 Say **“Open iMessage, respond to Alex with I’m on my way and send.”** Allow Contacts access to the intended person. Moot checks for one exact match and one number among the contacts you allowed. Check the name, number and message. This prepares a new message to that number. It does not inspect an existing thread. By default, press Send in the [Apple message editor](https://developer.apple.com/documentation/messageui/mfmessagecomposeviewcontroller). Messages chooses the transport. A send result cannot prove delivery.
 
-### Optional voice confirmation
+### Optional direct voice sending
 
 1. In Shortcuts, make a shortcut named **Moot Send Message**. Add **Get Dictionary from Input** using Shortcut Input. Extract the values of the keys `recipient` and `message` separately from that dictionary.
 2. First preview both fields with **Show Result**, using test data. Then replace the preview with **Send Message**, using only the recipient value as the destination and the message value as the body. Check the shortcut before trusting it. [Apple’s shortcut URL](https://support.apple.com/en-is/guide/shortcuts/apd624386f42/10.0/ios/27) passes the phone number and message to that shortcut as JSON text.
-3. In Moot Settings turn on **Use my send shortcut** and **Listen for confirmation**. Enable spoken replies for readback. Start with **Talk to Moot** or the mic. End the request with “and send”. Check the review and say **“Send now”** in the separate confirmation recording or say **“Cancel”**. Anyone nearby could confirm. The review expires in 45 seconds.
+3. Enable **Use my send shortcut** only for a shortcut you trust. A request through the microphone inside Moot ending with “and send” can invoke it immediately for a unique match. Nearby voices may trigger a send. Typed requests still use review. “Ask Moot” through Siri cannot trigger a direct send.
 4. The shortcut can send immediately. iOS may require further approval. Moot cannot inspect the shortcut or verify delivery. Check Messages before retrying.
 
 ## Watch and Learn
 
 In **Phone**, choose **Start watching**, perform supported steps in Moot, then stop and review before saving. Replay one step at a time. Approvals still apply. Moot cannot observe arbitrary taps in other apps. You can select a short screen recording for local text recognition and review suggested steps. Video, contact information and message bodies are excluded from saved steps.
 
-The [optional Mac peer](MacPeer/README.md) supports a private Tailscale address for the Mac connection. App Control still uses the helper on the iPhone. The Mac must start that helper again if it stops.
+The Mac tab remembers the last paired Tailscale address on this device. A new session needs the current port and matching codes. The [optional Mac peer](MacPeer/README.md) supports a private Tailscale address for the Mac connection. App Control still uses the helper on the iPhone. The Mac must start that helper again if it stops.
 
 ## Translate and change languages by voice
 
@@ -184,7 +198,9 @@ Use `Scripts/check --without-icon` if the asset compiler reports a missing simul
 See the [Stardive recording, public replies and runtime comparison](../docs/stardive-reference.md) for the native app test cases.
 
 - **App build 9 with Moot Trial build 10, physical iPhone** — Calculator displayed **5 × 5 = 25** twice. Pairing survived a helper restart without another approval. The Mac still starts the helper. Unplugged operation and recovery after a phone reboot remain unverified.
-- **0.5.6 app build 13** — 68 Swift unit tests and 11 Catalyst smoke groups passed. All seven example phrases went through the assistant as typed requests and injected transcripts. The tests checked the destination reviews or the unpaired launch instructions. They did not exercise the receiving apps. Continuous listening now stops when the engine delivers no input signal for four seconds.
+- **0.5.6 builds 18–21** — On the wireless iPhone 13, Moot sent a native X swipe and the mirrored timeline moved. The helper found no readable labels or OCR text, so its own verification failed and it did not tap Like. The YouTube Home screen exposed no verified Shorts tab. On build 21, the typed request “Bring Instagram to the foreground” used OpenRouter in the background. Instagram appeared in Mirroring, the helper returned opened and Moot displayed “Instagram opened.” No live speech or real message send was tested.
+- **0.5.6 app build 14** — After the owner approved the runner, both X and YouTube opened on the physical phone. X showed its Home timeline but the helper could not identify it. YouTube stayed on Home following a Shorts tab tap. Both attempts stopped without reporting a successful swipe. These failures prompted a local visual fallback and checks for delayed loading.
+- **0.5.6 app build 13** — 68 Swift unit tests and 11 Catalyst smoke groups passed. All seven example phrases went through the assistant as typed requests and injected transcripts. The tests checked the destination reviews or the unpaired launch instructions. The separate physical test opened YouTube with “street photography” in its search field and a results page. The other app searches were not verified on device. Continuous listening now stops when the engine delivers no input signal for four seconds.
 - **0.5.6 app build 12** — With USB unplugged and the existing helper running, the reviewed Clock request reached the Stopwatch tab in 4.438 seconds of helper time. The phone showed the expected result and Moot reported it correctly. A message command with no recipient stopped before Contacts or Messages. Mirroring reported the microphone unavailable even though Moot showed Listening. Swift tests used synthetic contacts and commands. Shortcut activation, voice review and wake phrases were tested with simulated inputs. No message was sent by the test harness. Physical voice activation, a configured sending shortcut, remote Tailscale and screen recording recognition need separate checks.
 - **0.5.5 app build 11** — With USB disconnected, iPhone Mirroring showed the Watch and Learn controls and a one-step Instagram routine. The helper reported Instagram and Messages launches. The draft matched the requested words. The phone owner sent it manually. Delivery was not measured.
 - **0.5.4 app build 10, wireless** — After unplugging USB and reopening Moot, the running helper opened Calculator. “Calculate 23 plus 19 in Calculator” displayed 42. An original Woof sentence played through Mirroring. This used a running helper and Wi-Fi. No physical iPhone microphone test or independent cold start was performed.

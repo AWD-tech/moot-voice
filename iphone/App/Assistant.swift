@@ -39,6 +39,10 @@ import SwiftUI
   private var shortcutExpiry: Task<Void, Never>?
   private var handoff = UUID()
   @Published var replyDraft: ReplyDraft?
+  private var plan: PhonePlan?
+  private var planningVia: (ChatProvider, String)?
+  private var resumedStep: (PhonePlan, String, ChatProvider, String)?
+  private var visiblePlan: PhonePlan?
   private var writingVia: (ChatProvider, String)?
   private var waitingTranslation: TranslationRequest?
   private var recentTranslation: RecentTranslation?
@@ -62,6 +66,10 @@ import SwiftUI
     handoff = UUID()
     waitingTranslation = nil
     writingVia = nil
+    planningVia = nil
+    plan = nil
+    resumedStep = nil
+    visiblePlan = nil
     exchange.cancel()
     waitingForShortcut = false
   }
@@ -70,7 +78,15 @@ import SwiftUI
     if let response = exchange.receive(url) {
       let translation = waitingTranslation
       let writer = writingVia
+      let intent = plan
+      let selectedRoute = planningVia
       endShortcut()
+      if let intent, let route = selectedRoute {
+        guard case .answer(let value) = response else { reply(response.text, read: false); return }
+        resumedStep = (intent, value, route.0, route.1)
+        resumePlan()
+        return
+      }
       if let writer {
         guard provider == writer.0, providerShortcut == writer.1 else { return }
         if case .answer(let text) = response { acceptDraft(text) }
@@ -95,8 +111,94 @@ import SwiftUI
     guard !waitingForShortcut, let status = phone.handle(url) else { return }
     reply(status, read: false)
   }
+  @Published private(set) var directActions = AutomationProvider.read() != nil
+  func reloadActions() {
+    cancel()
+    directActions = AutomationProvider.read() != nil
+  }
+  private func planRequest(_ intent: PhonePlan) {
+    guard Snapshot.canReadAloud(intent.prompt) else {
+      reply("I couldn’t safely share that text. No action taken.", read: false)
+      return
+    }
+    if directActions {
+      guard !away, let key = AutomationProvider.read() else {
+        reply("Unlock your iPhone to use the connected provider.", read: false)
+        return
+      }
+      let id = generation
+      let route = provider
+      let name = providerShortcut
+      busy = true
+      answer = "Checking with OpenRouter…"
+      work = Task { [weak self] in
+        do {
+          let value = try await AutomationProvider.decide(intent, key: key)
+          guard let self, self.generation == id, !Task.isCancelled, self.directActions else { return }
+          self.busy = false
+          self.resumedStep = (intent, value, route, name)
+          self.resumePlan()
+        } catch {
+          guard let self, self.generation == id, !Task.isCancelled else { return }
+          self.busy = false
+          self.reply("OpenRouter didn’t return an action. Nothing ran.", read: false)
+        }
+      }
+      return
+    }
+    guard provider.external else { return }
+    let question = ChatRequest(provider: provider, name: providerShortcut, text: intent.prompt, planning: true)
+    guard question.valid else { reply("Check your provider shortcut.", read: false); return }
+    plan = intent
+    planningVia = (provider, providerShortcut)
+    review(.chat(question))
+  }
+
+  #if MOOT_SMOKE
+    var testPlan: ((DeviceCommand) -> Void)?
+  #endif
+
+  private func resumePlan() {
+    guard !away, let (intent, value, route, name) = resumedStep else { return }
+    #if !MOOT_SMOKE
+    guard UIApplication.shared.applicationState == .active else { return }
+    #endif
+    resumedStep = nil
+    guard route == provider, name == providerShortcut, !supervised, !busy, input.isEmpty,
+      let command = intent.validated(value) else {
+      reply("The provider didn’t confirm a matching action. Nothing ran.", read: false)
+      return
+    }
+    #if MOOT_SMOKE
+    if let testPlan { testPlan(command); return }
+    #endif
+    guard calculator.available else { reply("Check App Control in Phone. Nothing ran.", read: false); return }
+    if case .finishVideo(let topic, let id) = command {
+      calculator.finishVideo(topic, id: id) { [weak self] result in
+        guard let self else { return }
+        if self.away { self.calculatorResult = result } else { self.reply(result, read: false) }
+      }
+    } else { reviewNavigation(command) }
+  }
+
+  private func tryPlanning(_ text: String) -> Bool {
+    guard (directActions || provider.external), !supervised, !away, Snapshot.canReadAloud(text),
+      let intent = PhonePlan.navigation(text, screen: screenForPlanning(text)) else { return false }
+    planRequest(intent)
+    return true
+  }
+
+  private func screenForPlanning(_ text: String) -> String? {
+    guard text.localizedCaseInsensitiveContains("screenshot"), let snapshot,
+      snapshot.fresh(at: Date()) else { return nil }
+    let lines = snapshot.lines.map(\.text).joined(separator: " ")
+    guard Snapshot.canReadAloud(lines) else { return nil }
+    return lines
+  }
+
   private func ask(_ question: ChatRequest, drafting: Bool = false) {
-    guard provider == question.provider, providerShortcut == question.name,
+    guard (!question.planning || (plan?.prompt == question.text && planningVia?.0 == provider && planningVia?.1 == providerShortcut)),
+      provider == question.provider, providerShortcut == question.name,
       let url = exchange.begin(question)
     else {
       reply("Check the chat shortcut in Settings.", read: false)
@@ -157,6 +259,8 @@ import SwiftUI
     calculator.becameActive()
     if let receipt = calculatorResult { answer = receipt; calculatorResult = nil }
     presentDraft()
+    if let intent = visiblePlan { visiblePlan = nil; planRequest(intent) }
+    resumePlan()
   }
   func protect() {
     stopHandsFree()
@@ -289,14 +393,12 @@ import SwiftUI
         if !self.away { self.presentDraft() }
         return
       }
-      guard !self.away else { return }
       if self.handsFree {
-        guard let command = WakePhrase.command(text) else { return }
-        if command == "stop" { self.stopHandsFree(); self.cancel(); self.answer = "Stopped."; return }
-        self.send(command, spoken: true)
-      } else {
-        self.send(text, spoken: true)
+        self.liveSpeech(text)
+        return
       }
+      guard !self.away else { return }
+      self.send(text, spoken: true)
       if self.voiceReview {
         self.spokenReview = self.offer?.id
         self.calculator.markReviewSpoken()
@@ -357,7 +459,7 @@ import SwiftUI
   }
   private var answerFromImage = false
   func background() {
-    stopHandsFree()
+    if handsFree && !voice.capturing { stopHandsFree() }
     away = true
     clearDirectMessage()
     calculator.pauseChecks()
@@ -366,19 +468,25 @@ import SwiftUI
     if !calculator.running { learning.stop() }
     replyDraft = nil
     forgetSource()
-    if !capture.leave(recording: voice.capturing) { cancelLocal() }
+    if !handsFree && !capture.leave(recording: voice.capturing) { cancelLocal() }
     clearImage()
     request = ""
     answer = waitingForShortcut ? "Waiting for Shortcuts…" : "Ready"
     lastSpoken = ""
     previous = []
   }
-  // User-initiated, foreground only. Never resurrect after a lock or interruption.
   @Published private(set) var handsFree = false
+  private var liveToken = UUID()
+  private var liveApp: DeviceApp?
+  private var liveTask: Task<Void, Never>?
   private var listeningLoop: Task<Void, Never>?
   func stopHandsFree() {
     guard handsFree else { return }
     handsFree = false
+    liveToken = UUID()
+    liveApp = nil
+    liveTask?.cancel()
+    liveTask = nil
     listeningLoop?.cancel()
     listeningLoop = nil
     voice.stop()
@@ -387,29 +495,56 @@ import SwiftUI
     guard !handsFree, !away, selected == 0, !capture.armed, offer == nil,
       sheet == nil, !busy, !waitingForShortcut, input.isEmpty, !voice.listening, !voice.speaking,
       UIApplication.shared.applicationState == .active else { return }
+    clearImage()
     handsFree = true
     request = ""
-    voice.stop()
-    answer = "Say “Hey Moot” before each request. Say “Stop listening” to end."
+    answer = "Say “Hey Moot, open X”, then “Hey Moot, scroll”. Say “Stop listening” to end."
+    voice.toggle(requireFinal: true, continuous: true)
     listeningLoop = Task { [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(for: .milliseconds(700))
-        guard let self, self.handsFree, !Task.isCancelled else { return }
-        guard !self.away, self.selected == 0, self.input.isEmpty, !self.capture.armed,
-          self.sheet == nil, !self.settings, !self.picker, self.offer == nil, self.calculator.pendingReview == nil,
-          !self.waitingForShortcut, UIApplication.shared.applicationState == .active else {
+        do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+        guard let self, self.handsFree else { return }
+        guard self.voice.listening, self.selected == 0, self.input.isEmpty, !self.settings, !self.picker,
+          self.sheet == nil, UIApplication.shared.isProtectedDataAvailable else {
+          let reason = self.voice.status
           self.stopHandsFree()
+          self.answer = reason.isEmpty ? "Listening stopped." : reason
           return
         }
-        guard !self.busy, !self.calculator.running, !self.voice.speaking, !self.voice.listening else { continue }
-        guard ["", "Listening timed out.", "I didn’t hear a request."].contains(self.voice.status) else {
-          let explanation = self.voice.status
-          self.stopHandsFree()
-          self.answer = explanation
-          return
-        }
-        self.voice.toggle(requireFinal: true, continuous: true)
       }
+    }
+  }
+  private func liveSpeech(_ text: String) {
+    guard voice.capturing, UIApplication.shared.isProtectedDataAvailable else { return }
+    let normalized = ShortcutBinding.normalize(text)
+    if ["stop listening","stop moot","stop","cancel"].contains(normalized) {
+      stopHandsFree(); answer = "Stopped listening."; return
+    }
+    if ["pause","pause scrolling","stop scrolling"].contains(normalized) {
+      liveTask?.cancel(); answer = "Paused."; return
+    }
+    guard let words = WakePhrase.command(text) else { return }
+    guard let operation = LiveCommand.parse(words, current: liveApp) else {
+      if !away {
+        stopHandsFree()
+        let explicitSend: Bool
+        if case .draft(_, _, true) = DirectMessage.parse(words) { explicitSend = true }
+        else { explicitSend = false }
+        send(words, spoken: true, allowSendShortcut: explicitSend)
+      }
+      return
+    }
+    if operation == .stop { stopHandsFree(); answer = "Stopped listening."; return }
+    if operation == .pause { liveTask?.cancel(); answer = "Paused."; return }
+    guard liveTask == nil, let target = operation.target else { return }
+    let id = liveToken
+    liveTask = Task { [weak self] in
+      guard let self, self.handsFree, self.liveToken == id, self.voice.capturing else { return }
+      defer { if self.liveToken == id { self.liveTask = nil } }
+      let verified = await self.calculator.live(operation, token: id)
+      guard !Task.isCancelled, self.liveToken == id else { return }
+      if verified { self.liveApp = target }
+      self.answer = verified ? "Ready" : "Couldn’t verify the action. Check the app."
     }
   }
   func talk() {
@@ -420,7 +555,7 @@ import SwiftUI
     }
     interrupt()
     selected = 0
-    voice.toggle()
+    voice.toggle(command: true)
   }
   func reply(_ text: String, read: Bool = true, force: Bool = false) {
     answerFromImage = false
@@ -441,10 +576,62 @@ import SwiftUI
     cancel()
     input = ""
     selected = 0
+    if let task = ProfileTask.parse(text), task.count > 0 || text.lowercased().contains("s instagram") {
+      request = text
+      guard allowSendShortcut, directActions, !away, !supervised else {
+        reply("Use Talk with OpenRouter connected to check the profile.", read: false)
+        return
+      }
+      reply("Checking the Instagram account with OpenRouter…", read: false)
+      calculator.instagram(task) { [weak self] result in
+        guard let self else { return }
+        if self.away { self.calculatorResult = result } else { self.reply(result, read: false) }
+      }
+      return
+    }
+    if case .likeVideo(let topic) = DeviceCommand.parse(text) {
+      request = text
+      guard allowSendShortcut, !supervised, !away, calculator.available else {
+        reply("Open Talk with App Control paired to find a video on X.", read: false)
+        return
+      }
+      reply("Checking X for one matching video…", read: false)
+      let expectedProvider = provider
+      let expectedShortcut = providerShortcut
+      let inspect: ((UUID, String) -> Void)? = (directActions || provider.external) ? { [weak self] id, caption in
+        guard let self, self.provider == expectedProvider, self.providerShortcut == expectedShortcut,
+          let intent = PhonePlan.video(topic, id: id, caption: caption) else { return }
+        if self.away { self.visiblePlan = intent }
+        else { self.planRequest(intent) }
+      } : nil
+      calculator.likeVideo(topic, inspect: inspect) { [weak self] message in
+        guard let self else { return }
+        if self.away { self.calculatorResult = message }
+        else { self.reply(message, read: false) }
+      }
+      return
+    }
+    // Never send a post link or an ambiguous engagement request to a provider.
+    if text.range(of: #"(?i)^(?:please )?(?:like (?:this |the |an )?(?:x|twitter|post|tweet)\b|(?:doom ?)?scroll .+\b(?:and|then) like\b)"#, options: .regularExpression) != nil {
+      request = "X post"
+      guard allowSendShortcut, !handsFree, !supervised, case .likePost(let post) = DeviceCommand.parse(text) else {
+        reply("Which video? Try “Scroll X and like one video about AI video generation”.", read: false)
+        return
+      }
+      guard calculator.available else { reply("Pair App Control in Phone first.", read: false); return }
+      if spoken {
+        calculator.spokenLike(post) { [weak self] message in
+          guard let self else { return }
+          if self.away { self.calculatorResult = message }
+          else { self.reply(message, read: false) }
+        }
+      } else { reviewNavigation(.likePost(post)) }
+      return
+    }
     if let direct = DirectMessage.parse(text) {
       replyDraft = nil
       request = "Messages draft"
-      lookUpContact(direct, spoken: spoken && voiceReview, allowSendShortcut: allowSendShortcut)
+      lookUpContact(direct, spoken: spoken, allowSendShortcut: allowSendShortcut)
       return
     }
     request = text
@@ -489,6 +676,11 @@ import SwiftUI
       return
     }
     if let route = PhoneCommand.parse(text) {
+      if allowSendShortcut, !supervised, route.requiresInstalledApp, case .lookup(_, let term) = route,
+          Snapshot.canReadAloud(term), !away {
+        openDestination(route)
+        return
+      }
       review(.destination(route))
       return
     }
@@ -533,6 +725,8 @@ import SwiftUI
         reply("\(math.expression) = \(math.result)\(status)")
       } else if action == .show(.calculator) {
         reply("Open Calculator with a linked shortcut or choose Pair App Control in Phone.")
+      } else if action.app == .youtube || action.app == .x, action != .show(action.app) {
+        reply("To scroll, pair App Control in Phone first.", read: false)
       } else if case .show(let app) = action {
         reply(
           "To open \(app.rawValue), pair App Control in Phone or link an Open App shortcut."
@@ -642,10 +836,13 @@ import SwiftUI
       }
       answerFromImage = true
     case .guidance:
+      if allowSendShortcut && tryPlanning(text) { return }
       reply(
         NativeGuide.instructions(text)
           ?? "Use Voice Control for taps, or link this phrase to a shortcut in Phone.", read: false)
-    case .conversation(let question): converse(question)
+    case .conversation(let question):
+      if allowSendShortcut && tryPlanning(question) { return }
+      converse(question)
     }
   }
   func startWatching() {
@@ -741,7 +938,12 @@ import SwiftUI
         self.reply("Allow access to the contact and use one exact name with one phone number. Or say “Draft message” followed by your text.", read: false)
         return
       }
-      self.review(allowSendShortcut && match.sendRequested && self.useSendShortcut ? .sendViaShortcut(match) : .addressed(match))
+      let canSend = allowSendShortcut && match.sendRequested && self.useSendShortcut
+      if spoken && canSend && !self.supervised {
+        self.sendThroughShortcut(match)
+        return
+      }
+      self.review(canSend ? .sendViaShortcut(match) : .addressed(match))
       if spoken && self.voiceReview { self.spokenReview = self.offer?.id }
     }
   }
@@ -786,6 +988,42 @@ import SwiftUI
     }
     return true
   }
+  #if MOOT_SMOKE
+    var testSearch: ((PhoneCommand) -> Void)?
+  #endif
+  private func openDestination(_ destination: PhoneCommand) {
+    #if MOOT_SMOKE
+      if let testSearch { testSearch(destination); return }
+    #endif
+    guard let url = destination.url, UIApplication.shared.applicationState == .active else {
+      reply("Couldn’t open this request.")
+      return
+    }
+    let activeID = generation
+    let options: [UIApplication.OpenExternalURLOptionsKey: Any] =
+      destination.requiresInstalledApp ? [.universalLinksOnly: true] : [:]
+    UIApplication.shared.open(url, options: options) { [weak self] opened in
+      guard let self, self.generation == activeID else { return }
+      self.reply(
+        opened
+          ? "iOS accepted the request. Check the destination."
+          : (destination.requiresInstalledApp ? "The app didn’t accept this search. No browser was opened."
+            : "iOS couldn’t open the destination."), read: false)
+    }
+  }
+
+  private func sendThroughShortcut(_ message: DirectMessage) {
+    guard useSendShortcut, !away, UIApplication.shared.applicationState == .active,
+      LocalContacts.scope() == message.limited, let url = MessageHandoff.url(message)
+    else { reply("Check Contacts and your shortcut. Nothing was sent.", read: false); return }
+    reply("Requesting Shortcuts. Check Messages before retrying.", read: false)
+    openShortcut(url) { [weak self] opened in
+      guard let self, !self.away, self.offer == nil,
+        self.answer == "Requesting Shortcuts. Check Messages before retrying." else { return }
+      self.reply(opened ? "Shortcuts opened. Check Messages for the result." : "Couldn’t open Shortcuts.", read: false)
+    }
+  }
+
   func confirm(_ id: UUID) {
     guard let action = Approval.consume(&offer, id: id, revision: revision, now: Date()) else {
       reply("Review expired. Ask again.")
@@ -809,15 +1047,7 @@ import SwiftUI
       approvedSheet = .share(body)
       reply("Choose where to share your draft.", read: false)
     case .sendViaShortcut(let message):
-      guard useSendShortcut, !away, UIApplication.shared.applicationState == .active,
-        LocalContacts.scope() == message.limited, let url = MessageHandoff.url(message)
-      else { reply("Check Contacts and your shortcut. Nothing was sent.", read: false); return }
-      reply("Requesting Shortcuts. Check Messages before retrying.", read: false)
-      openShortcut(url) { [weak self] opened in
-        guard let self, !self.away, self.offer == nil,
-          self.answer == "Requesting Shortcuts. Check Messages before retrying." else { return }
-        self.reply(opened ? "Shortcuts opened. Check Messages for the result." : "Couldn’t open Shortcuts.", read: false)
-      }
+      sendThroughShortcut(message)
     case .addressed(let message):
       guard !away, UIApplication.shared.applicationState == .active,
         LocalContacts.scope() == message.limited, MFMessageComposeViewController.canSendText()
@@ -842,21 +1072,7 @@ import SwiftUI
         reply("Review the draft in the editor.", read: false)
         return
       }
-      guard let url = destination.url, UIApplication.shared.applicationState == .active else {
-        reply("Couldn’t open this request.")
-        return
-      }
-      let activeID = generation
-      let options: [UIApplication.OpenExternalURLOptionsKey: Any] =
-        destination.requiresInstalledApp ? [.universalLinksOnly: true] : [:]
-      UIApplication.shared.open(url, options: options) { [weak self] opened in
-        guard let self, self.generation == activeID else { return }
-        self.reply(
-          opened
-            ? "iOS accepted the request. Check the destination."
-            : (destination.requiresInstalledApp ? "The app didn’t accept this search. No browser was opened."
-              : "iOS couldn’t open the destination."), read: false)
-      }
+      openDestination(destination)
     case .phone(let action):
       let activeID = generation
       let reviewedRevision = revision

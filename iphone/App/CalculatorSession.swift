@@ -289,6 +289,10 @@ import UIKit
     guard available, !running, pendingReview == nil, command.valid,
       command.arithmetic == nil, active
     else { done("Return to Moot and check App Control."); return }
+    if command.directNavigation {
+      execute(command, approvedUntil: ContinuousClock.now + .seconds(6), verified: verified, done: done)
+      return
+    }
     cancel()
     let start = Date()
     let review = Review(command: command, window: start...start.addingTimeInterval(30),
@@ -307,6 +311,7 @@ import UIKit
     guard let review = pendingReview, reviewVoice == nil, active,
       ContinuousClock.now < review.deadline, UserDefaults.standard.bool(forKey: "voiceReview")
     else { return }
+    if case .likePost = review.command { return } // Require the exact link to be reviewed visually.
     reviewVoice = Voice()
   }
 
@@ -352,12 +357,123 @@ import UIKit
     execute(review.command, approvedUntil: review.deadline, verified: review.verified, done: review.done)
   }
 
+  func live(_ command: LiveCommand, token: UUID) async -> Bool {
+    guard let target = command.target, available, let client, !running, !pairing,
+      pendingReview == nil, UIApplication.shared.isProtectedDataAvailable,
+      let data = try? JSONEncoder().encode(command) else { return false }
+    do {
+      let result = try await client.call("moot_action", [
+        "live": .string(token.uuidString), "operation": .string(data.base64EncodedString()),
+        "sent": .string(String(Date().timeIntervalSince1970))
+      ], timeout: 21)
+      guard result["target"]?.stringValue == target.bundle else { return false }
+      switch (command, result["status"]?.stringValue) {
+      case (.open, "opened"), (.swipe, "scrolled1"), (.likeVideo, "liked"), (.likeVisible, "liked"), (.likeVisible, "alreadyLiked"): return true
+      default: return false
+      }
+    } catch { return false }
+  }
+
+  func instagram(_ task: ProfileTask, done: @escaping @MainActor (String) -> Void) {
+    guard active, task.valid, !running, pendingReview == nil, available, let client,
+          let data = try? JSONEncoder().encode(task),
+          let key = AutomationProvider.read() else { done("Connect OpenRouter and App Control first."); return }
+    cancel()
+    let token = generation
+    running = true
+    preparingAction = true
+    status = "Checking Instagram…"
+    allowance = UIApplication.shared.beginBackgroundTask(withName: "Check profile") { [weak self] in
+      Task { @MainActor in
+        guard let self, token == self.generation else { return }
+        self.cancel()
+        done("Stopped. Check the visible post before retrying.")
+      }
+    }
+    work = Task { [weak self] in
+      guard let self, token == self.generation else { return }
+      @MainActor func finish(_ value: String) {
+        guard token == self.generation else { return }
+        self.running = false
+        self.preparingAction = false
+        self.finishAllowance()
+        self.status = value
+        done(value)
+      }
+      @MainActor func phase(_ proof: UUID?) async throws -> [String:JSONValue] {
+        guard self.active, self.generation == token, self.client === client, !Task.isCancelled
+          else { throw CancellationError() }
+        var fields: [String:JSONValue] = [
+          "profile":.string("check"), "operation":.string(data.base64EncodedString()),
+          "sent":.string(String(Date().timeIntervalSince1970))]
+        if let proof { fields["proof"] = .string(proof.uuidString) }
+        self.preparingAction = false
+        let receipt = try await client.call("moot_action", fields, timeout: 22)
+        guard token == self.generation, receipt["target"]?.stringValue == DeviceApp.instagram.bundle
+          else { throw CancellationError() }
+        return receipt
+      }
+      @MainActor func matches(_ instruction: String) async throws -> Bool {
+        let check = PhonePlan(prompt: instruction, choices: [], created: Date(), captionCheck: false)
+        return try await AutomationProvider.decide(check, key: key) == "1"
+      }
+      do {
+        let handle = task.handle
+        let lookup = "Which Instagram account belongs to \(handle)? Is @\(handle) its official account? Return only 1 if confident, 0 otherwise."
+        guard try await matches(lookup) else { finish("OpenRouter couldn’t identify that profile."); return }
+        try Task.checkCancellation()
+        _ = try await client.call("moot_ready", timeout: 4)
+        let first = try await phase(nil)
+        if task.count == 0 && first["status"]?.stringValue == "profile" {
+          finish("Verified @\(handle) on Instagram.")
+          return
+        }
+        guard first["status"]?.stringValue == "profileEvidence",
+          first["handle"]?.stringValue == handle, let value = first["proof"]?.stringValue,
+          let proof = UUID(uuidString: value) else {
+          finish("I couldn’t verify Instagram’s visible @\(handle) profile and posts. No likes.")
+          return
+        }
+        guard try await matches("User wants \(handle) on Instagram. The live native header reads @\(handle) with a verified badge. Is it the official account? Return only 1 if confident or 0 otherwise.") else {
+          finish("The provider couldn’t confirm the profile. No likes.")
+          return
+        }
+        let result = try await phase(proof)
+        let checked = result["checked"]?.stringValue.flatMap(Int.init) ?? -1
+        let liked = result["liked"]?.stringValue.flatMap(Int.init) ?? -1
+        guard (0...task.count).contains(checked), (0...checked).contains(liked) else {
+          finish("Couldn’t check the result. Check Instagram before retrying.")
+          return
+        }
+        let complete = result["status"]?.stringValue == "finished" && checked == task.count
+        finish("Verified \(liked) new likes in \(checked) of \(task.count) posts." + (complete ? "" : " Stopped. Check Instagram."))
+      } catch { finish("Couldn’t verify the Instagram request. Check Instagram before retrying.") }
+    }
+  }
+
+  func likeVideo(_ topic: VideoTopic, inspect: ((UUID, String) -> Void)? = nil, done: @escaping @MainActor (String) -> Void) {
+    guard active, !pairing else { done("Return to Moot and check App Control."); return }
+    execute(inspect == nil ? .likeVideo(topic) : .inspectVideo(topic),
+      approvedUntil: .now + .seconds(6), inspect: inspect, done: done)
+  }
+
+  func finishVideo(_ topic: VideoTopic, id: UUID, done: @escaping @MainActor (String) -> Void) {
+    guard active, !pairing else { done("Return to Moot and check App Control."); return }
+    execute(.finishVideo(topic, id), approvedUntil: .now + .seconds(6), done: done)
+  }
+
+  func spokenLike(_ post: SpecificPost, done: @escaping @MainActor (String) -> Void) {
+    guard active, !pairing else { done("Return to Moot and check App Control."); return }
+    execute(.likePost(post), approvedUntil: .now + .seconds(5), done: done)
+  }
+
   func perform(_ command: DeviceCommand, done: @escaping @MainActor (String) -> Void) {
     guard command.app == .calculator else { done("Confirm this request in Phone."); return }
     execute(command, approvedUntil: nil, done: done)
   }
 
   private func execute(_ command: DeviceCommand, approvedUntil: ContinuousClock.Instant?,
+    inspect: ((UUID, String) -> Void)? = nil,
     verified: @escaping @MainActor () -> Void = {},
     done: @escaping @MainActor (String) -> Void)
   {
@@ -397,6 +513,16 @@ import UIKit
           "sent": .string(String(Date().timeIntervalSince1970))
         ], timeout: 24)
         guard self.generation == token else { return }
+        if case .inspectVideo = command, let inspect,
+          result["status"]?.stringValue == "candidate", result["target"]?.stringValue == DeviceApp.x.bundle,
+          let raw = result["candidate"]?.stringValue, let id = UUID(uuidString: raw),
+          let caption = result["caption"]?.stringValue {
+          self.finishAllowance()
+          self.running = false
+          self.status = "Checking video"
+          inspect(id, caption)
+          return
+        }
         message = Self.receipt(result, command: command)
         if result["target"]?.stringValue == command.app.bundle {
           switch (command, result["status"]?.stringValue) {
@@ -450,6 +576,48 @@ import UIKit
     let name = command.app.rawValue
     let unverified = "Couldn’t verify the result. Check \(name)."
     guard command.valid else { return unverified }
+    switch command {
+    case .inspectVideo, .finishVideo, .likeVideo:
+      guard result["target"]?.stringValue == command.app.bundle else { return unverified }
+      switch result["status"]?.stringValue {
+      case "liked":
+        if case .inspectVideo = command { return unverified }
+        return "X showed one matching video as liked."
+      case "noMatch": return "I couldn’t find a matching video in the posts I checked."
+      case "likeUnverified": return "I tapped Like once. Check the heart in X before trying again."
+      case "feedUnverified": return "I tried scrolling X but couldn’t read the posts. I didn’t tap Like."
+      default: return "I couldn’t verify a matching video and its Like button. I didn’t tap Like."
+      }
+    default: break
+    }
+    if case .likePost = command {
+      guard result["target"]?.stringValue == command.app.bundle else { return unverified }
+      switch result["status"]?.stringValue {
+      case "liked": return "X showed this post as liked."
+      case "alreadyLiked": return "Already liked. I left it unchanged."
+      case "likeUnverified": return "Check the heart on X. I couldn’t verify the change and won’t retry."
+      default: return "I couldn’t verify the exact post and its Like button. Check it in X."
+      }
+    }
+    switch command {
+    case .instagramScroll:
+      guard result["target"]?.stringValue == DeviceApp.instagram.bundle else { return unverified }
+      switch result["status"]?.stringValue {
+      case "scrolled1": return "Scrolled Instagram."
+      case "feedUnverified": return "I swiped in Instagram but couldn’t verify the movement."
+      default: return "Instagram changed. I stopped."
+      }
+    case .shorts(let count), .xFeed(let count):
+      guard result["target"]?.stringValue == command.app.bundle else { return unverified }
+      switch result["status"]?.stringValue {
+      case "scrolled" + String(count): return "Verified " + String(count) + (count == 1 ? " swipe in " : " swipes in ") + name + "."
+      case "noShortsTab": return "Couldn’t find the Shorts tab. Open it in YouTube and try again."
+      case "feedInterrupted": return "Stopped because the feed changed or the session ended."
+      case "feedUnavailable": return "I couldn’t read the feed in " + name + "."
+      default: return "Stopped. I couldn’t verify a new item in " + name + "."
+      }
+    default: break
+    }
     switch result["status"]?.stringValue {
     case "opened", "navigated", "calculated":
       guard result["target"]?.stringValue == command.app.bundle else {
@@ -495,8 +663,12 @@ struct TrialSection: View {
         if voiceReview, let voice = session.reviewVoice {
           AppReviewSpeech(session: session, voice: voice, review: review).id(review.id)
         }
-        Button("Confirm") { session.decide(review.id, confirm: true) }
-          .accessibilityHint(review.command.summary)
+        if case .likePost = review.command {
+          Button("Like this post") { session.decide(review.id, confirm: true) }
+        } else {
+          Button("Confirm") { session.decide(review.id, confirm: true) }
+            .accessibilityHint(review.command.summary)
+        }
         Button("Cancel", role: .cancel) { session.decide(review.id, confirm: false) }
       } else if session.paired {
         Menu {

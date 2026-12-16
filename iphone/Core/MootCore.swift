@@ -144,7 +144,7 @@ enum External: Equatable {
   var title: String {
     switch self {
     case .translation: "Run translation?"
-    case .chat: "Send question?"
+    case .chat(let request): request.planning ? "Check action with provider?" : "Send question?"
     case .writeReply: "Ask for a draft?"
     case .shareReply: "Choose a sharing app?"
     case .addressed: "Open Messages draft?"

@@ -145,6 +145,7 @@ enum WoofText {
   private var debounce: Task<Void, Never>?
   private var deadline: Task<Void, Never>?
   private var inputCheck: Task<Void, Never>?
+  private var liveMic: LiveMic?
   private var tapped = false
   private var requireFinal = false
   private var generation = UUID()
@@ -180,6 +181,8 @@ enum WoofText {
   }
   func cue(_ sound: InteractionSounds.Cue) { cues.play(sound) }
   private func endCapture() {
+    liveMic?.stop()
+    liveMic = nil
     inputCheck?.cancel()
     inputCheck = nil
     if tapped {
@@ -243,13 +246,22 @@ enum WoofText {
     cue(.muted)
     if !value.isEmpty { onText?(value) } else { status = "I didn’t hear a request." }
   }
-  func toggle(requireFinal: Bool = false, continuous: Bool = false) {
+  private func availableRecognizer() -> SFSpeechRecognizer? {
+    let order = SpokenCommand.locales(preferred: Locale.preferredLanguages,
+      current: Locale.current.identifier, supported: SFSpeechRecognizer.supportedLocales().map(\.identifier))
+    for identifier in order {
+      if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: identifier)),
+        recognizer.isAvailable, recognizer.supportsOnDeviceRecognition { return recognizer }
+    }
+    return nil
+  }
+  func toggle(requireFinal: Bool = false, continuous: Bool = false, command: Bool = false) {
     if listening {
       finish()
       return
     }
     stop()
-    self.requireFinal = requireFinal
+    self.requireFinal = requireFinal || command
     listening = true
     let token = generation
     Task {
@@ -264,8 +276,7 @@ enum WoofText {
         SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) }
       }
       guard token == generation else { return }
-      guard auth == .authorized, let recognizer = SFSpeechRecognizer(locale: .current),
-        recognizer.isAvailable, recognizer.supportsOnDeviceRecognition
+      guard auth == .authorized, let recognizer = availableRecognizer()
       else {
         stop()
         status = "On-device speech is unavailable. Try typing or keyboard dictation."
@@ -275,7 +286,7 @@ enum WoofText {
         let session = AVAudioSession.sharedInstance()
         observeInterruptions()
         try session.setCategory(
-          .playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+          .playAndRecord, mode: .default, options: continuous ? [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers] : [.defaultToSpeaker, .allowBluetoothHFP])
         try session.setActive(true)
         if !continuous { cue(.listening) }
         try await Task.sleep(for: .milliseconds(240))
@@ -288,6 +299,9 @@ enum WoofText {
           "Discord", "Twitch", "stop listening", "read my note", "list tasks", "read screenshot", "stop", "run once", "cancel",
           "run shortcut", "walking directions", "translate", "now in",
         ]
+        if command || continuous {
+          req.contextualStrings += DeviceApp.allCases.map(\.rawValue) + ["YouTube Shorts", "Scroll X", "Doomscroll"]
+        }
         request = req
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -299,6 +313,23 @@ enum WoofText {
         // A running engine alone is insufficient. During iPhone Mirroring,
         // iOS can block the microphone while leaving the engine running.
         let receivedSignal = Atomic<Bool>(false)
+        if continuous {
+          let session = LiveMic(recognizer, receive: { [weak self] text, final in
+            guard let self, token == self.generation else { return }
+            self.interim = final ? "" : text
+            if final && !text.isEmpty { self.onText?(text) }
+          }, failed: { [weak self] reason in
+            guard let self, token == self.generation else { return }
+            self.stop()
+            self.status = reason
+          })
+          liveMic = session
+          session.start(input, format: format)
+          tapped = true
+          engine.prepare()
+          try engine.start()
+          return
+        }
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
           if !receivedSignal.load(ordering: .relaxed), buffer.frameLength > 0 {
             let first = buffer.floatChannelData?[0]
@@ -310,8 +341,12 @@ enum WoofText {
         }
         tapped = true
         task = recognizer.recognitionTask(with: req) { [weak self] result, error in
-          let value = result?.bestTranscription.formattedString
           let final = result?.isFinal == true
+          let value = result.map { recognition in
+            let raw = recognition.bestTranscription.formattedString
+            guard final, command || continuous else { return raw }
+            return SpokenCommand.best(raw, alternatives: recognition.transcriptions.prefix(5).map(\.formattedString))
+          }
           Task { @MainActor in
             guard let self, token == self.generation else { return }
             if error != nil && self.requireFinal {

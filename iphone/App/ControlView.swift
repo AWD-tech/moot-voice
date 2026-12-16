@@ -41,7 +41,7 @@ struct ControlView: View {
         } header: {
           Text("Try a request")
         } footer: {
-          Text("Tap an example to edit it in Talk. Moot asks before handing it to another app.")
+          Text("Tap to edit a request in Talk. Opening, scrolling and app searches start when you send it.")
         }
         Section {
           Text(

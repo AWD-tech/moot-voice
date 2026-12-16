@@ -132,6 +132,7 @@ import XCTest
       try wait { app.windows.firstMatch.exists }
       switch command {
       case .show: break
+      case .shorts, .xFeed, .instagramScroll, .likePost, .likeVideo, .inspectVideo, .finishVideo: throw Halt.changed
       case .clock(let page):
         let button = app.tabBars.buttons[page.rawValue]
         try wait { button.isHittable && button.isEnabled }

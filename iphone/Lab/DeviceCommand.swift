@@ -145,6 +145,13 @@ enum DeviceCommand: Codable, Equatable, Sendable {
   }
   case show(DeviceApp)
   case clock(Page)
+  case shorts(Int)
+  case xFeed(Int)
+  case instagramScroll
+  case likePost(SpecificPost)
+  case likeVideo(VideoTopic)
+  case inspectVideo(VideoTopic)
+  case finishVideo(VideoTopic, UUID)
   case sum(Int, Int)
   case product(Int, Int)
   case quotient(Int, Int)
@@ -152,6 +159,9 @@ enum DeviceCommand: Codable, Equatable, Sendable {
     switch self {
     case .show(let app): app
     case .clock: .clock
+    case .instagramScroll: .instagram
+    case .shorts: .youtube
+    case .xFeed, .likePost, .likeVideo, .inspectVideo, .finishVideo: .x
     case .sum, .product, .quotient: .calculator
     }
   }
@@ -159,6 +169,14 @@ enum DeviceCommand: Codable, Equatable, Sendable {
     switch self {
     case .show(let app): "Open \(app.rawValue)"
     case .clock(let page): "Show \(page.rawValue) in Clock"
+    case .instagramScroll: "Scroll Instagram"
+    case .inspectVideo: "Check the visible video"
+    case .finishVideo: "Recheck the same video"
+    case .likeVideo(let topic): "Scroll X and like one video about " + topic.rawValue
+    case .likePost(let post):
+      "Like this one post on X from your signed-in account? The author may be notified.\n" + (post.url?.absoluteString ?? "Invalid post")
+    case .shorts(let count), .xFeed(let count):
+      "Scroll \(app == .youtube ? "YouTube Shorts" : "X") only, up to \(count) \(count == 1 ? "swipe" : "swipes"). Switch away to stop."
     case .sum(let a, let b): "Calculate \(a) + \(b) in Calculator"
     case .product(let a, let b): "Calculate \(a) × \(b) in Calculator"
     case .quotient(let a, let b): "Calculate \(a) ÷ \(b) in Calculator"
@@ -172,6 +190,12 @@ enum DeviceCommand: Codable, Equatable, Sendable {
       })
     else { return nil }
     let lower = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
+    if let prefix = text.range(of: #"(?i)^like (?:this )?(?:x|twitter) post "#, options: .regularExpression) {
+      return SpecificPost.parse(String(text[prefix.upperBound...])).map(Self.likePost)
+    }
+    if let topic = VideoTopic.request(text) { return .likeVideo(topic) }
+    if !text.contains("?"), ["scroll instagram", "scroll down on instagram", "scroll through instagram", "scroll instagram posts"].contains(lower) { return .instagramScroll }
+    if let scroll = feedScroll(text) { return scroll }
     if let app = DeviceApp.launchTarget(lower) { return .show(app) }
     for page in Page.allCases {
       let name = page.rawValue.lowercased()
@@ -182,6 +206,35 @@ enum DeviceCommand: Codable, Equatable, Sendable {
       }
     }
     return calculation(lower)
+  }
+
+  // An explicit feed and a complete count are required. Only an omitted
+  // count has a default. Never clamp an unsupported request into an action.
+  private static func feedScroll(_ text: String) -> Self? {
+    var phrase = text.lowercased().trimmingCharacters(in: .whitespaces)
+    if phrase.last == "." || phrase.last == "!" { phrase.removeLast() }
+    var words = phrase.split(separator: " ")[...]
+    if words.first == "please" { words = words.dropFirst() }
+    if words.starts(with: ["doom", "scroll"]) {
+      words = words.dropFirst(2)
+    } else if words.first == "scroll" || words.first == "doomscroll" {
+      words = words.dropFirst()
+    } else { return nil }
+    let target: (Int) -> Self
+    if words.starts(with: ["youtube", "shorts"]) {
+      words = words.dropFirst(2)
+      target = Self.shorts
+    } else if words.first == "x" {
+      words = words.dropFirst()
+      target = Self.xFeed
+    } else { return nil }
+    switch words.joined(separator: " ") {
+    case "": return target(2)
+    case "once", "one time", "1 time": return target(1)
+    case "twice", "two times", "2 times": return target(2)
+    case "three times", "3 times": return target(3)
+    default: return nil
+    }
   }
 
   // Require the whole utterance to describe one operation. Never extract an
@@ -253,7 +306,20 @@ enum DeviceCommand: Codable, Equatable, Sendable {
     default: return nil
     }
   }
-  var valid: Bool { Self.parse(summary) == self }
+  var directNavigation: Bool {
+    switch self {
+    case .show, .clock, .shorts, .xFeed, .instagramScroll: valid
+    default: false
+    }
+  }
+  var valid: Bool {
+    switch self {
+    case .likeVideo, .inspectVideo, .finishVideo: true
+    case .likePost(let post): post.valid
+    case .shorts(let count), .xFeed(let count): (1...3).contains(count)
+    default: Self.parse(summary) == self
+    }
+  }
 }
 
 /// Compare the final display line, never a previous result or substring.

@@ -64,8 +64,12 @@ def prepare(out):
     tests = out / "iCTRLUITests"
     for obsolete in ("KeychainStore.swift", "TokenFileStore.swift"):
         (out / "iCTRLKit" / obsolete).unlink()
-    for source in (PHONE / "Helper/Calculator.swift", PHONE / "Helper/Pairing.swift",
-                   PHONE / "Helper/TrialTrust.swift", PHONE / "Lab/DeviceCommand.swift"):
+    for source in (PHONE / "Helper/ProfileTrial.swift", PHONE / "Lab/ProfileTask.swift",
+                   PHONE / "Helper/LiveTrial.swift", PHONE / "Lab/LiveCommand.swift", PHONE / "Lab/SpokenCommand.swift",
+                   PHONE / "Helper/Calculator.swift", PHONE / "Helper/Pairing.swift",
+                   PHONE / "Helper/TrialTrust.swift", PHONE / "Lab/DeviceCommand.swift",
+                   PHONE / "Helper/FeedTrial.swift", PHONE / "Lab/FeedEvidence.swift",
+                   PHONE / "Helper/SpecificLike.swift", PHONE / "Lab/SpecificPost.swift"):
         shutil.copyfile(source, tests / source.name)
     (out / "Stub.swift").write_text("import UIKit\n@main final class Host: UIResponder, UIApplicationDelegate {}\n")
     patch(out / "project.yml", [

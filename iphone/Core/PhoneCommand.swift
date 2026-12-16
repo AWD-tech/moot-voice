@@ -10,6 +10,7 @@ enum PhoneCommand: Equatable {
   case draft(Draft, String)
   enum Service: String, CaseIterable {
     case apps = "App Store", music = "Apple Music", maps = "Maps", web = "Web"
+    case instagram = "Instagram"
     case youtube = "YouTube", reddit = "Reddit", pinterest = "Pinterest", github = "GitHub"
     var endpoint: String {
       switch self {
@@ -17,6 +18,7 @@ enum PhoneCommand: Equatable {
       case .music: "https://music.apple.com/search"
       case .maps: "https://maps.apple.com/search"
       case .web: "https://duckduckgo.com/"
+      case .instagram: "https://www.instagram.com/"
       case .youtube: "https://www.youtube.com/results"
       case .reddit: "https://www.reddit.com/search/"
       case .pinterest: "https://www.pinterest.com/search/pins/"
@@ -27,7 +29,7 @@ enum PhoneCommand: Equatable {
       switch self {
       case .apps, .music: "term"
       case .maps: "query"
-      case .web, .reddit, .pinterest, .github: "q"
+      case .instagram, .web, .reddit, .pinterest, .github: "q"
       case .youtube: "search_query"
       }
     }
@@ -61,6 +63,12 @@ enum PhoneCommand: Equatable {
     }
     if let place = after(["find in maps ", "find on maps ", "search apple maps for "]) {
       return .lookup(.maps, place)
+    }
+    if let raw = after(["search instagram for ", "find instagram profile ", "open instagram profile "]) {
+      return instagram(raw)
+    }
+    if lower.hasSuffix(" on instagram"), let raw = after(["find ", "open ", "show ", "search for "]) {
+      return instagram(String(raw.dropLast(" on instagram".count)))
     }
     for (name, service) in [
       ("youtube", Service.youtube), ("you tube", .youtube), ("reddit", .reddit),
@@ -109,6 +117,13 @@ enum PhoneCommand: Equatable {
     }
     return nil
   }
+  private static func instagram(_ raw: String) -> Self? {
+    let handle = raw.hasPrefix("@") ? String(raw.dropFirst()) : raw
+    guard (1...30).contains(handle.utf8.count),
+      handle.range(of: #"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$"#, options: .regularExpression) != nil,
+      !["accounts","direct","p","reels","explore","stories","settings","oauth"].contains(handle.lowercased()) else { return nil }
+    return .lookup(.instagram, handle.lowercased())
+  }
   private static func socialSearch(_ service: Service, _ query: String) -> Self? {
     let term = query.trimmingCharacters(in: .whitespaces)
     guard safe(term), term.range(
@@ -119,7 +134,7 @@ enum PhoneCommand: Equatable {
   }
   var requiresInstalledApp: Bool {
     switch self {
-    case .lookup(.youtube, _), .lookup(.reddit, _), .lookup(.pinterest, _), .lookup(.github, _): true
+    case .lookup(.instagram, _), .lookup(.youtube, _), .lookup(.reddit, _), .lookup(.pinterest, _), .lookup(.github, _): true
     default: false
     }
   }
@@ -145,6 +160,10 @@ enum PhoneCommand: Equatable {
     case .shortcuts: return URL(string: "shortcuts://")
     case .lookup(let provider, let term):
       guard Self.safe(term) else { return nil }
+      if provider == .instagram {
+        guard Self.instagram(term) == self else { return nil }
+        return URL(string: provider.endpoint + term + "/")
+      }
       if requiresInstalledApp && Self.socialSearch(provider, term) != self { return nil }
       parts = URLComponents(string: provider.endpoint)
       parts?.queryItems = [URLQueryItem(name: provider.key, value: term)]

@@ -19,6 +19,7 @@ struct ChatRequest: Equatable {
   let provider: ChatProvider
   let name: String
   let text: String
+  var planning = false
   var action: PhoneAction { .shortcut(name: name, input: text) }
   var valid: Bool { provider.external && action.valid && Snapshot.canReadAloud(text) }
   var detail: String {
