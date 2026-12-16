@@ -297,7 +297,7 @@ def exercise_followups(ui):
     assert ui.snapshot()[1]['hits']==[0,0,0]
     ui.snapshot('first')
     until(lambda:ui.snapshot()[0]['key'],'First fixture failed to focus')
-    assert 'microphone' in ui.request('When I snap my fingers scroll down',review=True)
+    assert 'microphone' in ui.request('When I clap scroll down',review=True)
     assert 'saved' in ui.request('Confirm')
     assert 'paused' in ui.request('Show trigger status')
     assert 'forgotten' in ui.request('Forget trigger')

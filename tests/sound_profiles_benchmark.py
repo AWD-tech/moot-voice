@@ -27,7 +27,7 @@ from test_speech import pcm
 from test_voice_cues import clips
 
 
-KINDS = ("snap", "clap", "whistle", "bell", "tap")
+KINDS = ("clap", "whistle", "bell", "tap")
 PROBES = range(103, 133)
 
 
@@ -55,7 +55,7 @@ def negatives():
 
 def enroll(kind):
     detector = SnapDetector()
-    detector.calibrate(custom=kind != "snap")
+    detector.calibrate(custom=True)
     for seed in range(3):
         events = listen(detector, sample(kind, seed))
         if [(e.progress, e.triggered) for e in events] != [(seed + 1, False)]:

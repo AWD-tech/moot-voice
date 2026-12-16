@@ -2,10 +2,11 @@
 import os, sys, asyncio, json, re, base64, tempfile, signal, time
 from pathlib import Path
 from collections import defaultdict,deque
-import httpx, steps, grounding, handoff, voice_profiles, triggers, navigation
+import httpx, steps, grounding, handoff, voice_profiles, triggers, navigation, app_names
 from sight import Sight, screen_intent, launch_helper
 from window_commands import (ACCESS_REQUIRED, request_text, window_command, app_question, requested_window_change,
-                             names_settings_close, incomplete_close, app_request_feedback)
+                             names_settings_close, incomplete_close, app_request_feedback,
+                             spoken_correction, missing_app, app_reply)
 import menu_actions, sequence_voice, voice_tools
 import plan_session, control_dialog, task_board, secrets, key_actions, diagram
 import settings_pages, link_actions
@@ -376,6 +377,7 @@ class Assistant:
         self.prewarm=None
         self.auto=True
         self.pending=self.review_id=None
+        self.awaiting_app=None
         self.current=self.hearing=None
         self.playing=False
         self.mic=False
@@ -391,6 +393,7 @@ class Assistant:
     def ready(self):
         emit(state=('Review' if self.pending else ('Listening' if self.mic else 'Ready')))
     def cancel(self):
+        self.awaiting_app=None
         self.stop.set()
         if self.current and not self.current.done() and not self.current.cancelling() and not self.controlling:self.current.cancel()
         self.pending=None
@@ -438,6 +441,7 @@ class Assistant:
                 self.playing=False
 
     def interrupt(self):
+        self.awaiting_app=None
         # A new voice onset trips the same cooperative guard as the Stop button.
         # Leave the new audio segment intact until final transcription.
         if self.current and not self.current.done() and not self.current.cancelling() and not self.stop.is_set():
@@ -1109,7 +1113,22 @@ class Assistant:
             await self.read('You asked me to type '+text+'. Say confirm or cancel.')
         finally:self.ready()
 
-    async def start(self,t,check=False):
+    async def ask_app(self,t,verb,epoch):
+        self.memory.clear()
+        self.hist[self.name].clear()
+        self.subject=self.receipt=self.observation=None
+        self.drop_control()
+        self.navigation.clear()
+        emit(heard=t,pending='')
+        try:
+            await self.tell(f'Which app should I {verb}?' if verb else 'Please say the full command and app name.')
+            if verb and self.mic and epoch==self.epoch and not self.stop.is_set():
+                self.awaiting_app=(verb,time.monotonic()+10)
+        finally:
+            if self.current is asyncio.current_task():self.ready()
+
+    async def start(self,t,check=False,*,clarify=None):
+        self.awaiting_app=None
         owner=self.start_owner=object()
         async def drain():
             # Stop, microphone changes, or a newer turn can arrive while an
@@ -1167,6 +1186,9 @@ class Assistant:
         self.cancel()
         if self.current and not await drain():return
         self.stop=asyncio.Event()
+        if clarify is not None:
+            self.current=asyncio.create_task(self.ask_app(t,clarify,self.epoch))
+            return
         self.current=asyncio.create_task(self.task(t,proposal,check))
     async def partial(self,x,epoch,segment=None):
         if segment is None:segment=self.segment
@@ -1185,6 +1207,7 @@ class Assistant:
             if epoch==self.epoch and segment==self.segment:self.last_interim=''
 
     async def recognize(self,x,epoch,overlap='',segment=None,review=None):
+        waiting=None
         def stale():
             return (epoch!=self.epoch or not self.mic or
                     (segment is not None and segment!=self.segment))
@@ -1193,6 +1216,7 @@ class Assistant:
             # turns here, before scheduling work on the native decoder.
             async with self.decode_lock:
                 if stale():return
+                waiting=self.awaiting_app
                 if not self.current or self.current.done():emit(state='Transcribing')
                 raw=await asyncio.to_thread(self.ear.decode,x)
             if stale():return
@@ -1218,6 +1242,22 @@ class Assistant:
                 self.ready()
             elif line and cmd not in ('thank you','thanks for watching','you'):
                 self.spoken_overlap=bool(overlap)
+                if not self.plan.active():
+                    line=spoken_correction(line)
+                if verb:=missing_app(line):
+                    await self.start(line,clarify='' if overlap else verb)
+                    return
+                if waiting and (name:=app_reply(waiting[0],line)):
+                    verb,deadline=waiting
+                    paths=[]
+                    if (not overlap and not self.pending and waiting is self.awaiting_app
+                            and time.monotonic()<deadline):
+                        paths=await asyncio.to_thread(app_names.installed,name)
+                        if stale():return
+                    if len(paths)!=1 or waiting is not self.awaiting_app or time.monotonic()>=deadline:
+                        await self.start(line,clarify='')
+                        return
+                    line=verb+' '+name
                 await self.start(line)
             else:
                 if self.last_interim:emit(heard='',answer='')
@@ -1227,6 +1267,8 @@ class Assistant:
             if not stale():
                 emit(answer='Speech recognition failed. Please repeat your request.')
                 self.ready()
+        finally:
+            if waiting is self.awaiting_app:self.awaiting_app=None
 
     async def handle(self,m):
         op=m['op']
@@ -1251,6 +1293,7 @@ class Assistant:
                 else:self.playback.set_result(m['status'])
             return
         if op=='cue':
+            self.awaiting_app=None
             if self.mic:self.cue_gate.prepare_cue(base64.b64decode(m['wave'],validate=True))
             return
         if op=='audio':
@@ -1262,6 +1305,8 @@ class Assistant:
                 # A button tone can play over both speech and the user's
                 # correction. Project the tone out without muting the input.
                 pcm=self.gate.filter(self.cue_gate.filter(pcm))
+                if self.gate.echo_present or self.cue_gate.echo_present:
+                    self.awaiting_app=None
                 if self.playback_guard.blocks():
                     busy=self.stop_probe is not None and not self.stop_probe.done()
                     samples=self.playback_guard.probe(pcm,busy)
@@ -1287,6 +1332,7 @@ class Assistant:
                 discarding=self.ear.discarding
                 x=self.ear.add(pcm.tobytes(),16000,bool(self.interrupted_text),self.last_interim)
                 if self.ear.discarding:
+                    self.awaiting_app=None
                     if not discarding:
                         self.segment+=1
                         self.interrupted_text=self.last_interim=''
@@ -1297,6 +1343,7 @@ class Assistant:
                 if self.ear.voiced and not was_voiced:
                     self.review_at_onset=review if self.review_samples>=self.ear.total else None
                     if decoding:
+                        self.awaiting_app=None
                         self.segment+=1
                         self.last_interim=''
                 if self.ear.voiced and self.gate.text and not self.interrupted_text:
@@ -1340,6 +1387,7 @@ class Assistant:
                     self.last_preview=time.monotonic()
                     self.preview=asyncio.create_task(self.partial(np.concatenate(self.ear.parts)[-128000:],self.epoch,self.segment))
         elif op=='mic':
+            self.awaiting_app=None
             self.cue_gate=SpeechGate()
             self.review_packets=self.review_at_onset=None
             self.review_samples=0

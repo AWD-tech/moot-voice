@@ -81,11 +81,11 @@ Use **Quick actions → Draw** for freehand marks. Press **Escape** to finish. C
 
 ## Hands-free controls
 
-- Ask “What can I say?” or say “Show numbers” and then “Click number one.” Moot can identify up to nine visible, distinct controls. When the view changes, ask for fresh numbers.
+- Ask “What can I click?” to hear verified control types and common labels. Ask “What is number two?” to hear that choice again. Say “Show numbers” and then “Click number one.” Moot can identify up to nine visible, distinct controls. When the view changes, ask for fresh numbers.
 - Try “Open Motion settings” to locate an option. Moot can open selected English Settings pages and point at a visible label. This command never toggles a preference.
 - Say “Open Documentation link” on a supported public page in Chrome or Safari. Check the exact address before confirming. This path only supports specific HTTPS documentation routes.
 - Say “Queue task click Search then click Details”, “List tasks”, then “Start next task”. Queued plans are local to this session. Each plan needs a new review.
-- Say “When I snap my fingers, clear marks.” Review the rule and give three separate examples with the microphone on. Short sounds such as claps and whistles can also be trained. A nod, wave or demonstrated hand path needs camera approval. Camera recognition is experimental.
+- Say “When I clap, clear marks.” Review the rule and give three separate examples with the microphone on. Claps and whistles can be trained. A nod, wave or demonstrated hand path needs camera approval. Camera recognition is experimental.
 - Moot saves one rule and can store a numerical sound profile in your local runtime. The allowed actions are scrolling up or down, minimizing the focused window, naming the focused app and clearing marks. Stop disarms the rule. Say “Show trigger status”, “Enable trigger” or “Forget trigger”. It starts paused after relaunch. Make sure the visible target is safe before enabling a rule.
 - In a review, use the Confirm button or say “Confirm” after the review appears. A saved shortcut cannot approve an action. A correction, a changed selection or a changed window may require a fresh review.
 

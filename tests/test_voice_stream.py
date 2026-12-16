@@ -29,6 +29,66 @@ class VoiceStreamTests(unittest.IsolatedAsyncioTestCase):
     async def utterance(self):
         await self.feed(np.r_[np.full(6400,.03),np.zeros(6400)])
 
+    async def test_pause_after_incomplete_window_preview_waits_for_final_name(self):
+        worker=self.assistant
+        for verb in ('hide','minimize','minimise','restore'):
+            worker.last_interim='Please '+verb+'.'
+            worker.ear.decode=lambda audio:verb+' Notes'
+            worker.hearing=None
+            await self.utterance()
+            self.assertIsNone(worker.hearing)
+            worker.start.assert_not_awaited()
+            worker.last_interim=verb+' Chrome'
+            await self.utterance()
+            await worker.hearing
+            worker.start.assert_awaited_once_with(verb+' Notes')
+            worker.start.reset_mock()
+
+    async def test_stop_during_delayed_app_lookup_discards_reply(self):
+        worker=self.assistant
+        del worker.start
+        worker.ear.decode=lambda audio:'Hide.'
+        driver=self.enterContext(patch.object(engine,'direct',new_callable=AsyncMock))
+        await self.utterance()
+        await worker.hearing
+        await worker.current
+        entered,release=threading.Event(),threading.Event()
+        def installed(name):
+            entered.set()
+            assert release.wait(3)
+            return ['Notes.app']
+        self.enterContext(patch.object(engine.app_names,'installed',side_effect=installed))
+        worker.ear.decode=lambda audio:'Notes.'
+        try:
+            await self.utterance()
+            self.assertTrue(await asyncio.to_thread(entered.wait,1))
+            await worker.handle(dict(op='stop'))
+        finally:
+            release.set()
+        await worker.hearing
+        driver.assert_not_awaited()
+
+    async def test_cue_and_echo_residue_clear_missing_target(self):
+        worker=self.assistant
+        del worker.start
+        driver=self.enterContext(patch.object(engine,'direct',new_callable=AsyncMock))
+        self.enterContext(patch.object(engine,'ask',new_callable=AsyncMock,return_value=('OK','')))
+        lookup=self.enterContext(patch.object(engine.app_names,'installed',return_value=['Notes.app']))
+        for gate in (worker.gate,worker.cue_gate):
+            worker.ear.decode=lambda audio:'Hide.'
+            await worker.recognize(None,worker.epoch)
+            await worker.current
+            gate.reference=np.random.default_rng(42).normal(0,.08,3200).astype('<f4')
+            gate.started=engine.time.monotonic()
+            gate.until=gate.started+1
+            await self.feed(gate.reference)
+            self.assertTrue(gate.echo_present)
+            worker.ear.decode=lambda audio:'Notes.'
+            await worker.recognize(None,worker.epoch)
+            await worker.current
+        lookup.assert_not_called()
+        driver.assert_not_awaited()
+
     async def test_new_speech_replaces_blocked_decode(self):
         worker=self.assistant
         entered,release=threading.Event(),threading.Event()

@@ -104,6 +104,26 @@ def _controls(q, win, stop):
     return tuple(unique)
 
 
+# Arbitrary titles can include a conversation, a password hint or a command.
+# Only read common interface terms aloud. Never read a field value or AX help.
+_SPEAKABLE = frozenset(
+    "search|search field|filter|back|forward|next|previous|home|help|settings|preferences|"
+    "options|more|more options|view|details|info|information|sidebar|show sidebar|hide sidebar|"
+    "zoom in|zoom out|play|pause|stop|mute|volume|shuffle|repeat|refresh|reload|"
+    "sort|list|grid|today|week|month|year|day|edit|find|find next|new tab|address bar|"
+    "favorites|bookmarks|history|library|appearance|general|notifications".split("|"))
+
+
+def _describe(number, entry):
+    title, description, placeholder = entry.labels[:3]
+    label = (title or placeholder or description).strip().casefold()
+    role = {'AXButton':'button','AXCheckBox':'checkbox','AXSwitch':'switch',
+            'AXTextField':'text field','AXTextArea':'text area'}[entry.role]
+    name = label if label in _SPEAKABLE else role
+    state = '' if entry.before is None else (', on' if entry.before else ', off')
+    return f'{number}, {name}{state}.'
+
+
 class NumberSession:
     def __init__(self):
         self.clear()
@@ -127,7 +147,7 @@ class NumberSession:
             return {} if op=='validate' else dict(answer='Say “show numbers” first.',verified=False)
         elif op=='hide':
             return self._end(op,'Numbers hidden.')
-        elif op not in ('click','next','validate') or time.monotonic()>=self.deadline:
+        elif op not in ('click','next','validate','describe') or time.monotonic()>=self.deadline:
             return self._end(op,'Numbers expired. Say “show numbers” again.')
 
         if op=='click':
@@ -172,6 +192,7 @@ class NumberSession:
 
         if op in ('show','next'):
             pages = (len(entries)+8)//9
+            if op=='show':self.describing=request.get('describe') is True
             self.page = 0 if op=='show' else (self.page+1)%pages
             self.items,self.origin,self.review = entries,origin,None
             self.token = secrets.token_hex(16)
@@ -179,6 +200,8 @@ class NumberSession:
             shown = entries[9*self.page:9*self.page+9]
             marks = [entry.mark(i) for i,entry in enumerate(shown,1)]
             message = f'{len(marks)} numbered controls.' if len(marks)>1 else 'One numbered control.'
+            if self.describing:
+                message += ' ' + ' '.join(_describe(i,entry) for i,entry in enumerate(shown,1))
             if pages>1:
                 message += f' Page {self.page+1} of {pages}. Say “next numbers” for more.'
             return dict(answer=message,marks=marks,token=self.token,page=self.page+1,pages=pages)
@@ -187,6 +210,8 @@ class NumberSession:
         if type(number) is not int or not 1<=number<=len(shown):
             return self._end(op,'That number is unavailable. Say “show numbers” again.')
         item = shown[number-1]
+        if op=='describe':
+            return dict(answer=_describe(number,item),token=self.token)
         if request.get('preview') and 'review' not in request:
             nonce = secrets.token_hex(16)
             self.review = (number,nonce)

@@ -36,3 +36,10 @@ class Navigation(unittest.TestCase):
         self.assertEqual(parse('repeat that',last='Done.'),('repeat','Done.'))
         for last in ('Password 1234','secret','abc@site.org','x'*221,'one\ntwo',None):
             self.assertIn('No recent',parse('say that again',last=last)[1])
+
+    def test_control_discovery_is_read_only(self):
+        for request in ('What can I click?', 'Read the controls', 'What buttons are available here?'):
+            self.assertEqual(parse(request), ('numbers','discover'))
+        self.assertEqual(parse("What's number three?",numbered=True), ('describe',3))
+        for request in ('type what can I click', 'read the controls then press one', 'what is number five and click it'):
+            self.assertIsNone(parse(request, numbered=True))

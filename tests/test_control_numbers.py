@@ -148,3 +148,22 @@ class Numbers(unittest.TestCase):
         self.access.return_value=False
         self.assertIn('Accessibility',self.send('show')['answer'])
         self.press.assert_not_called()
+
+    def test_describe_is_local_private_and_revalidated(self):
+        self.nodes['item0']['Title']='Search'
+        self.nodes['item1']['Title']='Alice Johnson'
+        self.nodes['item2']['Title']='Forward'
+        self.nodes['item3']['Title']='123456789'
+        result=self.send('show',describe=True)
+        self.assertIn('1, search, off.',result['answer'])
+        self.assertNotIn('Alice',str(result))
+        self.assertNotIn('123456',str(result))
+        self.assertNotIn('Forward',str(result))
+        original=self.session.deadline
+        self.assertIn('checkbox',self.send('describe',number=2)['answer'])
+        self.assertEqual(self.session.deadline,original)
+        self.nodes['item0']['Title']='Home'
+        self.assertIn('changed',self.send('describe',number=1)['answer'])
+        self.assertFalse(self.send('click',number=1)['verified'])
+        self.press.assert_not_called()
+        self.focus.assert_not_called()

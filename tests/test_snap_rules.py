@@ -12,12 +12,12 @@ class RuleTests(unittest.TestCase):
         self.base=Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.path=self.base/'rule.json'
         self.rule=SnapRule(self.path)
-        self.profile={'version':1,'mode':'snap','bands':[1/12]*12,'level':.06,'decay':.22,'duration':.08}
+        self.profile={'version':1,'mode':'custom','bands':[1/12]*12,'level':.06,'decay':.22,'duration':.08}
 
     def test_explicit_single_commands(self):
         for text,mode,command in (
-            ('When I snap my finger, minimize this window.','snap','minimize this window'),
-            ('When I snap my fingers do scroll up','snap','scroll up'),
+            ('When I whistle, minimize this window.','sound','minimize this window'),
+            ('When I clap, minimize Chrome','sound','minimize Google Chrome'),
             ('When I clap my hands, clear the marks','sound','clear marks'),
             ('When you hear a whistle scroll down','sound','scroll down'),
             ('When I make this sound, minimize it','sound','minimize this window'),
@@ -28,29 +28,32 @@ class RuleTests(unittest.TestCase):
                 kind,data=parse(text)
                 self.assertEqual((kind,data['mode'],data['command']),('set',mode,command))
         for phrase in ('click save','scroll up then send','send me an email','type 123','run tool','open Notes','confirm','scroll down\nthen click'):
-            self.assertEqual(parse('When I snap my fingers '+phrase),('invalid',None))
+            self.assertEqual(parse('When I clap '+phrase),('invalid',None))
         self.assertIsNone(parse('Tell me about snapping turtles'))
 
-    def test_named_snap_phrases_have_one_canonical_target(self):
+    def test_retired_rules_stay_inert_and_untouched(self):
         rule=dict(command='minimize Google Chrome',mode='snap',trigger='snap')
+        for profile in (None,dict(self.profile,mode='snap')):
+            original=json.dumps(dict(rule,version=1,enabled=True,profile=profile))
+            self.path.write_text(original)
+            self.path.chmod(0o600)
+            saved=SnapRule(self.path)
+            self.assertIsNone(saved.command)
+            for op in ('enable','calibrate','forget'):
+                saved.apply(op)
+                self.assertFalse(saved.ready)
+            saved.apply('set',rule)
+            self.assertFalse(saved.ready)
+            self.assertEqual(self.path.read_text(),original)
+
+    def test_obsolete_conditions_and_tampered_storage_are_rejected(self):
         for phrase in (
             'When I snap my fingers, minimize Google Chrome',
             'Use a finger snap to minimize Google Chrome',
             'If I snap, minimize the Chrome browser',
             'Minimize Chrome when I snap my fingers',
             'Whenever I snap my fingers, I want you to minimize Google Chrome',
-        ):
-            with self.subTest(phrase=phrase):
-                self.assertEqual(parse(phrase),('set',rule))
-        self.rule.apply('set',rule)
-        self.assertFalse(self.rule.ready)
-        self.assertTrue(self.rule.save_profile(self.profile))
-        restored=SnapRule(self.path)
-        self.assertTrue(restored.ready)
-        self.assertEqual(restored.command,rule['command'])
-
-    def test_named_snap_rejects_extra_actions_and_tampered_storage(self):
-        for phrase in (
+            'Enable finger snap', 'Recalibrate my snap command', 'Forget my snap command',
             'When I snap my fingers, minimize Google Chrome and open Notes',
             'If I snap, minimize Chrome then click Send',
             'Use a finger snap to minimize Chrome and Safari',
@@ -60,7 +63,7 @@ class RuleTests(unittest.TestCase):
         ):
             with self.subTest(phrase=phrase):
                 self.assertEqual(parse(phrase),('invalid',None))
-        self.rule.apply(*parse('when I snap scroll up'))
+        self.rule.apply(*parse('when I clap scroll up'))
         self.assertTrue(self.rule.save_profile(self.profile))
         saved=json.loads(self.path.read_text())
         for command in ('minimize Google Chrome and open Notes','close Google Chrome'):
@@ -78,7 +81,7 @@ class RuleTests(unittest.TestCase):
         self.assertTrue(saved.ready)
         self.assertIn('scroll down',saved.apply(*parse('gesture status')))
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode),0o600)
-        saved.apply(*parse('forget my snap command'))
+        saved.apply(*parse('forget my trigger'))
         self.assertFalse(self.path.exists())
         self.assertFalse(saved.ready)
 
@@ -100,16 +103,16 @@ class RuleTests(unittest.TestCase):
         self.assertTrue(self.path.exists())
 
     def test_recalibration_and_mode_isolation(self):
-        self.rule.apply(*parse('when I snap scroll down'))
+        self.rule.apply(*parse('when I whistle scroll down'))
         self.assertFalse(self.rule.ready)
         self.assertFalse(self.rule.save_profile(dict(self.profile,audio=[42])))
         self.assertTrue(self.rule.save_profile(self.profile))
         saved=SnapRule(self.path)
         self.assertTrue(saved.ready)
-        saved.apply(*parse('recalibrate my snap command'))
+        saved.apply(*parse('recalibrate my whistle'))
         self.assertTrue(saved.ready)
         saved.apply(*parse('when I clap scroll up'))
         self.assertFalse(saved.ready)
-        self.assertFalse(saved.save_profile(self.profile))
+        self.assertFalse(saved.save_profile(dict(self.profile,mode='snap')))
         self.assertTrue(saved.save_profile(dict(self.profile,mode='custom')))
         self.assertTrue(SnapRule(self.path).ready)

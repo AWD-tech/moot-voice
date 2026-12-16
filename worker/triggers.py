@@ -8,7 +8,7 @@ import secrets
 import time
 
 from snaps import SnapDetector
-from snap_rules import SnapRule, parse
+from snap_rules import SnapRule, parse, valid_action
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,7 @@ class Triggers:
 
     def status(self):
         r=self.rule
-        if not r.command:return 'No trigger saved. Say “When I snap, minimize Google Chrome” to set one up.'
+        if not r.command:return 'No trigger saved.'
         state=('paused' if r.mode!='motion' and not self.listening else
                'learning' if self.training else 'active' if self.camera or
                (self.session and r.mode!='motion' and self.sound.profile) else
@@ -62,17 +62,17 @@ class Triggers:
             sensor='camera' if mode=='motion' else 'microphone'
             replace='Replace saved rule. ' if kind=='set' and r.command else ''
             label=f'{replace}Use {sensor} for {trigger} → {command}'
-            if mode=='snap':
-                label=f'{replace}Snap → {command}. Say confirm to '+(
-                    'learn your snap' if kind=='calibrate' or not r.profile else 'enable')
             host.publish_review(Review(kind,value),label)
-            await host.read(label+(' or cancel.' if mode=='snap' else '. Say confirm or cancel.'))
+            await host.read(label+'. Say confirm or cancel.')
         return True
 
     async def activate(self,host,review):
         r=self.rule
         kind=review.kind
         self.off()
+        if kind=='set' and not valid_action(review.value):
+            await host.tell('That trigger is unavailable.')
+            return
         result=r.apply('enable' if kind=='calibrate' else kind,review.value)
         if not r.enabled or 'couldn’t' in result or not r.command:
             await host.tell(result)
@@ -90,10 +90,6 @@ class Triggers:
         if not host.mic:
             await host.tell('Rule saved. Turn on the mic to start.')
         else:
-            if self.training and r.mode=='snap':
-                session=self.session
-                await host.read('After I finish, snap three times, one second apart. The fourth snap runs the action.')
-                if not host.mic or self.session!=session:return
             self.listen()
 
     def listen(self):
@@ -101,11 +97,9 @@ class Triggers:
         self.listening=True
         self.after=time.monotonic()+.55
         if self.training:
-            self.sound.calibrate(custom=self.rule.mode=='sound')
+            self.sound.calibrate(custom=True)
             self.deadline=self.after+45
-            self.emit(triggerState='Learning',answer=(
-                'Snap 3 times, one second apart. The next snap runs the action.'
-                if self.rule.mode=='snap' else f'Repeat the {self.rule.trigger} three times, one second apart.'))
+            self.emit(triggerState='Learning',answer=f'Repeat the {self.rule.trigger} three times, one second apart.')
         else:self.emit(triggerState=self.rule.trigger,answer=self.status())
 
     def busy(self,host):
@@ -139,14 +133,10 @@ class Triggers:
             if not host.pending:self.emit(answer=event[6:][:160])
 
     async def audio(self,host,pcm):
-        # Approval reserves a session before speaking the instructions. Mic
-        # packets continue during synthesis, before listen() starts the timer.
         if not self.listening or not self.session or self.rule.mode=='motion' or not host.mic:return False
         if self.training and time.monotonic()>self.deadline:
-            snap=self.rule.mode=='snap'
             self.off()
-            self.emit(answer=('Snap calibration timed out. Move closer to the mic in a quiet room. '
-                              if snap else 'Calibration timed out. ')+'Say “calibrate trigger” to retry.')
+            self.emit(answer='Calibration timed out. Say “calibrate trigger” to retry.')
             return False
         # feed() can commit a calibration example, so exclude speech and
         # residual speaker or button audio before handing it any samples.

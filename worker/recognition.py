@@ -65,7 +65,8 @@ def end_silence(partial):
     if words[0] in ('type', 'dictate', 'write'):
         return 14400
     if (words[-1] in ('and','then','the','to','for','into','from','with','or')
-            or words[-1] in ('close','open','click','press','drag','switch','focus','circle')
+            or words[-1] in ('close','open','click','press','drag','switch','focus','circle',
+                             'hide','minimize','minimise','restore','show','launch')
             or words[-2:] in (['close','system'],['open','system'],['switch','to'])):
         return 12800
     return 4800

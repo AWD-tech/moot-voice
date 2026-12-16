@@ -16,6 +16,33 @@ _WINDOW = re.compile(
     r'(minimi[sz]e|hide|restore|unminimi[sz]e|bring back|bring up|pull up|bring|open up|open|launch|switch to|show|focus)'
     r'(?: +(.+))?', re.I)
 _CHATGPT = r'chat[ .-]*g[ .-]*p[ .-]*t'
+_CORRECTION = re.compile(r'^(?:actually|(?:no[, ]+)?i meant)[, ]+(?:please )?(.+)$', re.I)
+
+
+def spoken_correction(text):
+    """Only unwrap a direct, named window request from final speech."""
+    match = _CORRECTION.fullmatch(text)
+    if not match or '?' in text or _CLAUSE.search(text):
+        return text
+    request = match[1].rstrip(' .!')
+    command = window_command(request)
+    if command and named_app(command[1]):
+        return request
+    return text
+
+
+def missing_app(text):
+    verb = request_text(text).casefold().replace('minimise', 'minimize')
+    if verb in ('hide','minimize','restore','open','launch','show','focus','switch to'):
+        return 'open' if verb == 'launch' else verb
+
+
+def app_reply(verb, text):
+    """Require the whole reply to survive parsing as the same named target."""
+    name = text.rstrip(' .!')
+    if (len(name.split()) <= 4 and named_app(name)
+            and window_command(request_text(verb+' '+name)) == (verb, name)):
+        return name
 
 
 def named_app(name):

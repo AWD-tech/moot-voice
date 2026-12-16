@@ -3,10 +3,10 @@ import re
 
 _HELP = {
     'general': 'Try “Show numbers”, “Describe my screen” or “Stop listening”. Ask about controls, screens, tasks, triggers or voices.',
-    'controls': 'Say “Show numbers”, then “Click number two”. Use “Next numbers” or “Hide numbers”. Say “Stop” to interrupt.',
+    'controls': 'Ask “What can I click?” or say “Show numbers”, then “Click number two”. Use “Next numbers” or “Hide numbers”. Say “Stop” to interrupt.',
     'screens': 'Try “Identify the focused app”, “Describe my screen”, then “What about now?”',
     'tasks': 'Try “Queue task scroll down”, “List tasks” or “Start next task”. Review each task before confirming.',
-    'triggers': 'Try “When I snap my fingers, scroll down”. Say “Show trigger status” or “Stop camera”.',
+    'triggers': 'Try “When I clap, scroll down”. Say “Show trigger status” or “Stop camera”.',
     'voices': 'In Settings, choose a Woof Low voice for slower speech or Bright for faster speech, if installed. Say “Preview voice” to listen.',
     'typing': 'Say “Switch to typing” for the keyboard. For dictation, focus a text field and say “Type” followed by your words.',
 }
@@ -63,6 +63,11 @@ def parse(text, *, category=None, last=None, numbered=False):
         return 'repeat','No recent short local answer to repeat.'
     if re.fullmatch(r'(?:read|speak|talk)(?: a little)? (?:slower|faster|more slowly)',s):
         return 'help',_HELP['voices']
+    if re.fullmatch(r"(?:what can i (?:click|press|tap|select)|what (?:buttons|controls) (?:are (?:there|available|visible)|can i use)|(?:list|read|name|describe|show)(?: me)?(?: the)?(?: visible| available)? (?:buttons|controls))(?: here| on (?:my |the )?screen| in this window)?",s):
+        return 'numbers','discover'
+    if match:=re.fullmatch(r"(?:what(?: is|'s)|describe|read) (?:number |# ?)(.+)",s):
+        number=_number(match[1])
+        if number:return 'describe',number
     if re.fullmatch(r'(?:show|display|label|turn on)(?: me)?(?: the| all)? (?:numbers|numbered controls|control numbers|number labels)',s):
         return 'numbers','show'
     if re.fullmatch(r'(?:hide|clear|remove|dismiss|turn off)(?: the)? (?:numbers|number labels|control numbers)',s):

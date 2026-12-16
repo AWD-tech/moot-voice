@@ -32,7 +32,6 @@ for _name,_alias in _NAMED.items():
         rf'minimi[sz]e (?:(?:the|my) )?(?:open )?(?:{_alias})'
         r'(?: (?:app|application|window))?(?: on (?:my|this) mac)?')
 _TRIGGERS={
-    'snap':('snap',r'(?:i|you hear me) snap(?: my fingers?)?|you hear (?:a |my )?(?:finger )?snap'),
     'clap':('sound',r'i clap(?: my hands)?|you hear (?:a |my )?clap'),
     'whistle':('sound',r'i whistle|you hear (?:a |my )?whistle'),
     'sound':('sound',r'(?:i make|you hear) (?:a |this |that |my )?(?:sound|noise)'),
@@ -40,7 +39,7 @@ _TRIGGERS={
     'nod':('motion',r'(?:i|you see me) nod(?: my head)?|you see (?:a |my )?(?:head )?nod'),
     'motion':('motion',r'(?:i (?:make|do)|you see) (?:a |this |that |my )?(?:gesture|motion|movement)'),
 }
-_SUBJECT=r'(?:(?:my|the|this) )?(?:(?:finger )?snap|clap|whistle|wave|nod|sound|gesture|motion|trigger)(?: (?:command|rule|shortcut|detection|trigger))?'
+_SUBJECT=r'(?:(?:my|the|this) )?(?:clap|whistle|wave|nod|sound|gesture|motion|trigger)(?: (?:command|rule|shortcut|detection|trigger))?'
 _CONTROL={
     'forget':r'(?:forget|delete|remove|clear)',
     'disable':r'(?:disable|pause|turn off|stop)',
@@ -53,20 +52,24 @@ def parse(text):
     if not isinstance(text,str):return
     phrase=' '.join(text.casefold().replace('’',"'").strip(' .?!').split())
     phrase=re.sub(r'^(?:(?:ok(?:ay)?|(?:hey )?moot|please|can you|could you|would you|i want you to|i need you to)[, ]+)+','',phrase)
+    if re.match(r'^(?:type|draft|write|say|(?:create|save) (?:a |my )?(?:text )?draft) ',phrase):return
+    # Consume obsolete rules locally, including conditions after an action.
+    # Never treat an old rule's embedded command as a standalone request.
+    if re.search(r'\b(?:i (?:just )?snap(?:ped)?|you hear (?:(?:me|a|my) )?snap|finger[- ]?snap|'
+                 r'snap(?:ping|ped)? (?:my |your )?fingers?|snap (?:command|trigger|rule|shortcut|detection|status)|'
+                 r'(?:use|set up|enable|disable|pause|forget|train|calibrate|recalibrate|stop|status of) '
+                 r'(?:(?:a|the|my|this) )?snap)\b',phrase):
+        return 'invalid',None
     for kind,verb in _CONTROL.items():
         if re.fullmatch(verb+' '+_SUBJECT,phrase):return kind,None
-    if re.fullmatch(rf'(?:what is|what[’\']s|show|check|status of) {_SUBJECT}(?: status)?|{_SUBJECT} status|what happens when i snap(?: my fingers?)?',phrase):
+    if re.fullmatch(rf'(?:what is|what[’\']s|show|check|status of) {_SUBJECT}(?: status)?|{_SUBJECT} status',phrase):
         return 'status',None
-    if re.fullmatch(r'(?:i (?:just )?snapped(?: my fingers?)?|why didn\'t (?:you|it) (?:work|do anything) when i snapped)',phrase):
-        return 'status',None
-    if re.match(r'^(?:type|draft|write|say|(?:create|save) (?:a |my )?(?:text )?draft) ',phrase):return
     # Parse the entire condition before any normal imperative, including
     # dictation that puts the condition last. Never dispatch the first clause.
     condition=r'(?:if|when(?:ever)?|every ?time|once|as soon as)'
     for trigger,(mode,pattern) in _TRIGGERS.items():
         prefix=rf'{condition} (?:{pattern})'
-        subject=r'(?:finger )?snap' if trigger=='snap' else trigger
-        lead=re.match(rf'^(?:{prefix}(?:$|[ ,:.]+)|(?:use|set up) (?:a |my )?{subject} to )',phrase)
+        lead=re.match(rf'^(?:{prefix}(?:$|[ ,:.]+)|(?:use|set up) (?:a |my )?{trigger} to )',phrase)
         tail=re.search(rf'[ ,]+{prefix}$',phrase) if not lead else None
         if not lead and not tail:continue
         action=phrase[lead.end():] if lead else phrase[:tail.start()]
@@ -78,10 +81,7 @@ def parse(text):
                     return 'set',dict(command=command,mode=mode,trigger=trigger)
         return 'invalid',None
     # Keep unsupported trigger dictation out of chat or action planning.
-    if re.match(rf'{condition} (?:i (?:snap|clap|whistle|wave|nod|make|do)|you (?:hear|see))\b',phrase):
-        return 'invalid',None
-    if re.search(
-            rf'\b(?:{condition} (?:i snap|you hear (?:me snap|a (?:finger )?snap))|(?:use|set up) (?:a |my )?(?:finger )?snap)\b',phrase):
+    if re.match(rf'{condition} (?:i (?:clap|whistle|wave|nod|make|do)|you (?:hear|see))\b',phrase):
         return 'invalid',None
 
 
@@ -91,7 +91,7 @@ def _unique(pairs):
     return data
 
 
-def _action(data):
+def valid_action(data):
     return (isinstance(data,dict) and set(data)=={'command','mode','trigger'}
             and all(type(v) is str for v in data.values())
             and data['command'] in _ACTIONS and data['trigger'] in _TRIGGERS
@@ -99,8 +99,7 @@ def _action(data):
 
 
 def _profile(mode,data):
-    if mode=='motion' or not isinstance(data,dict):return None
-    if data.get('mode')!=('custom' if mode=='sound' else 'snap'):return None
+    if mode!='sound' or not isinstance(data,dict) or data.get('mode')!='custom':return None
     from snaps import SnapDetector
     return SnapDetector(data).profile
 
@@ -121,7 +120,7 @@ class SnapRule:
             version=data.pop('version')
             enabled=data.pop('enabled')
             profile=data.pop('profile')
-            if type(version)!=int or version!=1 or type(enabled)!=bool or not _action(data):return
+            if type(version)!=int or version!=1 or type(enabled)!=bool or not valid_action(data):return
             if profile is not None:
                 profile=_profile(data['mode'],profile)
                 if not profile:return
@@ -179,12 +178,13 @@ class SnapRule:
     def apply(self,kind,value=None):
         error='I couldn’t update the local rule. Check file permissions.'
         if kind=='forget':
+            if not self.command:return 'No trigger saved.'
             return 'Trigger forgotten.' if self._save({},False,None) else error
-        if kind=='set' and _action(value):
+        if kind=='set' and valid_action(value):
             profile=self.profile if value['trigger']==self.trigger and self.trigger not in ('sound','motion') else None
             if not self._save(value,True,profile):return error
         elif kind not in ('enable','disable','status','calibrate'):
-            return 'No new rule set. Try “When I snap, minimize Google Chrome” or “When I snap, scroll down”.'
+            return 'No new rule set. Try “When I clap, scroll down”.'
         elif not self.command:return 'No trigger saved.'
         elif kind in ('enable','disable'):
             if not self._save(self._data(),kind=='enable',self.profile):return error

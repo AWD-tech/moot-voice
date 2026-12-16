@@ -33,6 +33,7 @@ class Navigation:
             if self.token==token:self.hide()
 
     async def numbers(self,host,request):
+        if request['op']=='discover':request=dict(op='show',describe=True)
         if request['op']!='show' and (not self.token or request.get('token')!=self.token):
             await host.tell('Say “show numbers” first.')
             return
@@ -48,6 +49,10 @@ class Navigation:
             if not host.stop.is_set():await host.tell('Could not verify the numbered controls.')
             return
         answer=result.get('answer','Numbers changed. Say “show numbers” again.')
+        if request['op']=='describe' and self.token and self.token==result.get('token'):
+            # A question does not consume, approve or extend a click.
+            await host.tell(answer)
+            return
         if result.get('review') and self.token and result.get('token')==self.token:
             payload=dict(op='click',token=self.token,number=request['number'],review=result['review'])
             host.publish_review(dict(numbers=payload),answer)
@@ -67,6 +72,9 @@ class Navigation:
             self.clear()
             return False
         kind,value=parsed
+        if kind=='describe':
+            await self.numbers(host,dict(op='describe',token=self.token,number=value))
+            return True
         if kind in ('numbers','number'):
             request=(dict(op='click',token=self.token,number=value,preview=not host.auto or host.spoken_overlap)
                      if kind=='number' else dict(op=value,token=self.token))
