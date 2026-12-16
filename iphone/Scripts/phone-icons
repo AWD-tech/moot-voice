@@ -1,0 +1,18 @@
+#!/bin/bash
+# For local development on Macs missing an iOS Simulator runtime, where actool
+# cannot compile .icon. Compile from the same Icon Composer asset, never the
+# inset .icns used by the Mac build. Production builds use the asset catalog.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out="${1:-../.build/phone-icons}"
+ictool="$(xcode-select -p)/../Applications/Icon Composer.app/Contents/Executables/ictool"
+if [[ ! -x "$ictool" ]]; then ictool="/Applications/Icon Composer.app/Contents/Executables/ictool"; fi
+mkdir -p "$out"
+for scale in 2 3; do
+    png="$out/AppIconMoot60x60@${scale}x.png"
+    "$ictool" ../app/moot.icon --export-image --platform iOS --rendition Default \
+        --width 60 --height 60 --scale "$scale" --output-file "$png"
+    for d in pixelWidth pixelHeight; do
+        test "$(sips -g "$d" "$png" | awk 'NR==2 {print $2}')" = "$((60*scale))"
+    done
+done

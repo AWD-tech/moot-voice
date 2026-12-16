@@ -2,12 +2,37 @@
 
 Install one app, **Moot**. Open Talk to type or speak. Open Phone for app actions and your shortcut phrases. Work holds notes and tasks. Mac pairing is optional and separate from controlling the iPhone.
 
+## Install once and use on the phone
+
+This development build needs signing, a provisioned device and Developer Mode at install time. The ordinary app runs while its development profile remains valid. The Mac pairing tab is optional. Leave it unpaired for the phone-only demo.
+
+| Goal | What works on the iPhone | Approval or helper |
+| --- | --- | --- |
+| Open or use an app | Use an available app action, link or a shortcut you created. For example, create an Open App shortcut for Calculator and bind “Calculator now” to it. | Confirm each request. The destination can ask for further permission. Otherwise “Calculator now” gives Voice Control instructions. |
+| Tap another app’s controls | Use [Apple Voice Control](https://support.apple.com/guide/iphone/use-voice-control-iph2c21a3c88/ios) for visible controls. | Enable it under Accessibility. iOS handles those gestures. Moot cannot inspect or verify them. |
+| Keep an entry point visible | In Phone → Hands-free access, follow the [AssistiveTouch](https://support.apple.com/guide/iphone/use-assistivetouch-iph96b21954/ios) setup. Assign a shortcut if offered, or use Siri. | Requires user setup. The floating button belongs to iOS. Moot has no permanent overlay above other apps. |
+| Speak from another app | Say “Siri, talk to Moot” or set up [Vocal Shortcuts](https://support.apple.com/guide/iphone/use-vocal-shortcuts-iph7f242ea2c/27/ios/27). | iOS listens for the wake phrase and opens Moot. Unlock and grant microphone and speech permissions. |
+| Finish a sentence while switching apps | Tap **Record a voice draft**, approve recording and wait for the mic to start. Speak and switch apps. Return to review your words before sending. | One local utterance, up to 45 seconds. Silence, lock, audio interruptions and iOS suspension can stop capture. No automatic background execution. |
+| Run supervised UI tests | An Xcode test can open selected apps and interact with specified controls. | Requires a separate signed test runner and a live supervised session. The standard build excludes the test runner. |
+
+[Apple’s app sandbox](https://support.apple.com/guide/security/sec15bfe098e/web) limits access to other apps. Microphone access and the [audio background mode](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/record) do not grant unlimited execution or permission to control other apps. Setup is optional. No accessibility setting is changed by Moot.
+
+## Use your signed-in AI app
+
+1. Sign in to the provider’s iPhone app. Check that Shortcuts offers an action that accepts a question and returns text, for example [Ask Claude](https://support.claude.com/en/articles/10263469-use-claude-app-intents-shortcuts-and-widgets-on-ios).
+2. Open Moot → Settings → Chat provider. Choose the provider and enter the name of an existing shortcut, or select **Create in Shortcuts**. Set the question to **Shortcut Input**, return the response as text and save with that exact name. Provider names are presets. Availability depends on the installed app and account.
+3. Return to Moot, choose **Try a question**, send it and review the shortcut name and text before approval. Each question sends only that text. Inspect the shortcut yourself because it can have additional actions. Your provider’s usage limits apply.
+
+Moot receives text through [Shortcuts callbacks](https://support.apple.com/guide/shortcuts/use-x-callback-url-apdcd7f20a6f/ios). The callback is matched to one pending request and expires after two minutes. Stop, another command or a new process invalidates it. Only chat accepts response text. It never executes a response. No subscription password or API key goes into Moot. On-device chat remains optional on compatible phones.
+
 ## What runs on the phone
 
 | Try saying | What happens after review |
 | --- | --- |
 | “Walking directions to Union Station” | Ask Apple Maps for a route. You choose whether to start navigating. |
 | “Search Apple Music for Debussy” | Send the search using an Apple Music link. App Store and Maps searches also have dedicated links. |
+| “Calculate 23 plus 19” | Show 42 locally. This does not drive the Calculator app. |
+| “Browse www.iana.org” | Open a temporary web view after review. Try “Show links”, “Tap Root Zone Management”, “Scroll down” and “Go back”. Only visible, unambiguous links and supported menus are eligible. |
 | “Open example.org” | Hand a plain HTTPS website to iOS. “Search the web for …” sends a search to DuckDuckGo. |
 | “Draft message I’m on my way” | Open the iOS message editor with that text. Choose recipients and send it yourself. “Draft email …” works with a configured Mail account. |
 | “Draft event Team lunch” | Fill the Calendar editor's title. Pick a time and save in the editor. |
@@ -42,11 +67,14 @@ Scripts/window-check --run
 Scripts/build MootMobile catalyst
 ```
 
-Use `Scripts/check --without-icon` if the asset compiler reports a missing simulator runtime. This only checks unsigned bundles. For device installation, use development signing. Keep credentials, provisioning files and device identifiers outside the repository.
+Use `Scripts/check --without-icon` if the asset compiler reports a missing simulator runtime. This only checks unsigned bundles. For this fallback, run `Scripts/phone-icons` to render both sizes from the iOS Icon Composer source, include the files in the bundle and set the primary icon file to `AppIconMoot60x60` before signing. The Mac icon includes extra padding. For device installation, use development signing. Keep credentials, provisioning files and device identifiers outside the repository.
 
 ## Test record · 16 December 2026
 
-- **Local** — 22 Swift tests and four offline Mac pairing suites passed. Catalyst verified notes, task transitions, a shortcut binding and cancellation, draft routing, OCR, stale-image handling and a simulated runner receipt. Rendered Talk, Work and Phone in a UIKit window.
+- **Local** — 33 Swift tests and four offline Mac pairing suites passed. Catalyst verified notes, task transitions, a shortcut binding and cancellation, draft routing, OCR, stale-image handling and a simulated runner receipt. Rendered Talk, Work and Phone in a UIKit window.
 - **Packaging** — Device and simulator SDK builds passed. Checked that the ordinary app excluded the XCTest runner and contained App Intent metadata. The simulator runtime was unavailable. The signed device build used raster versions of the project icon.
 - **Physical iPhone 13** — Each original edition launched. Instrumented builds of both handled a typed sample note, task creation from injected transcript text, UI visibility and local OCR. The merged 0.2.0 build showed the Phone tab and refused a supervised operation without a session. A test invocation of “Open Shortcuts” showed a review. The harness confirmed that test request. Moot backgrounded and the Shortcuts process appeared. The instrumented build was replaced by the regular signed build. Only one Moot app remained installed. Its normal signed build launched after unlocking and its process was still running three seconds later.
-- **Still unverified** — Live microphone and voice confirmation, actual shortcut workflows, other external destinations, saving to Reminders, message, email and Calendar editors, Xcode UI tests, live pairing and VoiceOver. No simulator run, App Store review or broad iOS automation claim.
+- **Physical iPhone 13, 0.4.0 build 2** — The temporary instrumented app ran without a supervised session while attached by cable. The request handler answered “Calculate 23 plus 19” with 42. “Calculator now” returned Voice Control guidance without opening Calculator. A test ChatGPT selection reached review and was cancelled without sending. A request opened the real IANA site. The test rejected an absent link, followed “Root Zone Management”, checked the destination path and title, measured scroll movement in both directions and returned to the original URL. Speech inputs were injected as transcripts. A prior Wikipedia attempt stopped when a prompt covered the English link.
+- **Regular build** — After the test, reinstalled the signed standard app, verified the signature, confirmed its process launched and checked the icon returned by iOS. The white margin disappeared. The phone was still wired during launch. No driver was running.
+- **Disconnected repeat** — End testing, unplug the cable and quit and reopen Moot on the phone. Repeat “Calculate 23 plus 19” and “Calculator now” without a bound shortcut. Record the last visible result. A local sum, an instruction and a verified tap in another app are three different outcomes. Disconnecting and reopening by hand remains unverified.
+- **Still unverified** — Live microphone, background speech, wake phrase, AssistiveTouch, Voice Control, voice confirmation, provider account reply, actual shortcut workflows, other external destinations, saving to Reminders, message, email and Calendar editors, Xcode UI tests, live pairing and VoiceOver. No simulator run, App Store review or broad iOS automation claim.

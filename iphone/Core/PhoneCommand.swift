@@ -6,6 +6,7 @@ enum PhoneCommand: Equatable {
   case map(String, String)
   case lookup(Service, String)
   case website(String)
+  case browse(String)
   case shortcuts
   case draft(Draft, String)
   enum Service: String, CaseIterable {
@@ -74,6 +75,13 @@ enum PhoneCommand: Equatable {
         return .draft(draft, content)
       }
     }
+    if ["wikipedia", "open wikipedia", "browse wikipedia", "open wikipedia."].contains(lower) {
+      return .browse("www.wikipedia.org")
+    }
+    if let candidate = after(["browse ", "open in moot "]) {
+      let site = candidate.lowercased().replacingOccurrences(of: " dot ", with: ".")
+      if validHost(site) { return .browse(site) }
+    }
     if let candidate = after(["open website ", "go to ", "open "]) {
       let site = candidate.lowercased().replacingOccurrences(
         of: #"^https://"#, with: "", options: .regularExpression)
@@ -98,7 +106,7 @@ enum PhoneCommand: Equatable {
   var url: URL? {
     var parts: URLComponents?
     switch self {
-    case .website(let host):
+    case .browse(let host), .website(let host):
       return Self.validHost(host) ? URL(string: "https://" + host + "/") : nil
     case .shortcuts: return URL(string: "shortcuts://")
     case .lookup(let provider, let term):
@@ -125,6 +133,7 @@ enum PhoneCommand: Equatable {
     case .draft(let kind, _): "Open a \(kind.rawValue) draft?"
     case .lookup(let provider, _): "Search \(provider == .web ? "DuckDuckGo" : provider.rawValue)?"
     case .map: "Open directions in Maps?"
+    case .browse: "Browse inside Moot?"
     case .website: "Open this website?"
     case .shortcuts: "Open Shortcuts?"
     }
@@ -138,6 +147,8 @@ enum PhoneCommand: Equatable {
     case .lookup(_, let term): term
     case .map(let mode, let place):
       "\(mode.capitalized) directions to \(place). Maps may use your location."
+    case .browse(let host):
+      "https://\(host)/\n\nUse “Show links”, “Tap English”, “Scroll down” or “Go back”. Only visible links and menus on this site can be activated."
     case .website(let host): "https://\(host)/"
     case .shortcuts: "Open the Shortcuts app without running a shortcut."
     }

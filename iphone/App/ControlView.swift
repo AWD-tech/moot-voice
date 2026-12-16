@@ -10,6 +10,11 @@ struct ControlView: View {
   var body: some View {
     NavigationStack {
       List {
+        NavigationLink {
+          SystemAccessGuide()
+        } label: {
+          Label("Hands-free access", systemImage: "accessibility")
+        }
         Section {
           Button {
             model.talk()
@@ -21,7 +26,7 @@ struct ControlView: View {
               "Walking directions to Union Station", "Search Apple Music for Debussy",
               "Draft message I’m on my way", "Draft event Team lunch",
               "Remind me to bring my charger", "Search the App Store for GarageBand",
-              "Open example.org", "Open Shortcuts",
+              "Calculate 23 plus 19", "Open Calculator", "Open example.org", "Open Shortcuts",
             ], id: \.self
           ) { sample in
             Button {
@@ -39,6 +44,26 @@ struct ControlView: View {
           Text("Try a request")
         } footer: {
           Text("Tap an example to edit it in Talk. Moot asks before handing it to another app.")
+        }
+        Section {
+          Button("Browse Wikipedia") { model.send("Open Wikipedia") }
+          Text(
+            "Say “Browse” and a website name, such as “Browse example dot org”. In the web view, try “Show links”, “Tap English”, “Scroll down” or “Go back”."
+          )
+        } header: {
+          Text("Web controls")
+        }
+        Section {
+          Text(
+            "Turn on Voice Control in Settings → Accessibility. Then speak directly to your iPhone."
+          )
+          Text("“Open Clock” → “Tap Stopwatch”")
+          Text("“Show numbers” → “Tap” and the number")
+          Text("“Show grid” for an unlabeled target")
+          Text("Apple Voice Control handles taps outside Moot. Moot cannot see or verify them.")
+            .foregroundStyle(.secondary).font(.footnote)
+        } header: {
+          Text("Other iPhone apps")
         }
         Section {
           ForEach(model.bindings) { binding in

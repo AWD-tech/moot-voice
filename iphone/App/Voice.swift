@@ -10,6 +10,7 @@ import SwiftUI
   @Published var speaking = false
   @Published var status = ""
   private let engine = AVAudioEngine()
+  var capturing: Bool { listening && tapped && engine.isRunning }
   private let speaker = AVSpeechSynthesizer()
   private var task: SFSpeechRecognitionTask?
   private var request: SFSpeechAudioBufferRecognitionRequest?

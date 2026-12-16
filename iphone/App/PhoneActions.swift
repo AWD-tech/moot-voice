@@ -5,6 +5,10 @@ import UIKit
   private var ticket: ShortcutTicket?
   private var run = UUID()
 
+  func invalidate() {
+    ticket = nil
+    run = UUID()
+  }
   func execute(
     _ action: PhoneAction, active: @escaping () -> Bool, report: @escaping (String) -> Void
   ) {

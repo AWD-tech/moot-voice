@@ -96,7 +96,17 @@ struct ShortcutTicket {
     return parts.url
   }
 
+  enum Status { case success, cancel, error }
   static func consume(_ ticket: inout Self?, url: URL, now: Date = Date()) -> String? {
+    switch takeStatus(&ticket, url: url, now: now) {
+    case .success: return "Shortcuts reported success. Check the result in the app."
+    case .cancel: return "Shortcuts reported cancellation."
+    case .error: return "Shortcuts reported an error. Check the shortcut."
+    case nil: return nil
+    }
+  }
+
+  static func takeStatus(_ ticket: inout Self?, url: URL, now: Date) -> Status? {
     guard let item = ticket else { return nil }
     guard (0..<120).contains(now.timeIntervalSince(item.issued)) else {
       ticket = nil
@@ -106,14 +116,13 @@ struct ShortcutTicket {
       parts.scheme == item.scheme, parts.host == "shortcut-result", parts.port == nil,
       parts.user == nil, parts.password == nil, parts.fragment == nil else { return nil }
     let base = "/" + item.nonce.uuidString + "/"
-    let status: String
+    let status: Status
     switch parts.percentEncodedPath {
-    case base + "success": status = "Shortcuts reported success. Check the result in the app."
-    case base + "cancel": status = "Shortcuts reported cancellation."
-    case base + "error": status = "Shortcuts reported an error. Check the shortcut."
+    case base + "success": status = .success
+    case base + "cancel": status = .cancel
+    case base + "error": status = .error
     default: return nil
     }
-    // Discard result and errorMessage without reading, displaying or persisting them.
     ticket = nil
     return status
   }

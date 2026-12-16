@@ -16,7 +16,6 @@ struct Root: View {
   @ObservedObject var model: Assistant
   @Environment(\.scenePhase) private var scene
   @State private var chosen: PhotosPickerItem?
-  @State private var settings = false
   private var voice: Voice { model.voice }
   var body: some View {
     TabView(selection: $model.selected) {
@@ -39,7 +38,7 @@ struct Root: View {
             ToolbarItem(placement: .topBarTrailing) {
               Button {
                 model.cancel()
-                settings = true
+                model.settings = true
               } label: {
                 Label("Settings", systemImage: "gearshape")
               }
@@ -60,7 +59,10 @@ struct Root: View {
     }
     .onChange(of: model.selected) { _, value in if value != 0 { model.cancel() } }
     .onChange(of: scene) { _, value in
-      if value == .active { shortcut() }
+      if value == .active {
+        model.foreground()
+        shortcut()
+      }
       if value == .background { model.background() }
       if value != .active && model.offer != nil { model.cancel() }
     }
@@ -69,6 +71,10 @@ struct Root: View {
       shortcut()
     }
     .onReceive(NotificationCenter.default.publisher(for: ShortcutInbox.opened)) { _ in shortcut() }
+    .onReceive(
+      NotificationCenter.default.publisher(
+        for: UIApplication.protectedDataWillBecomeUnavailableNotification)
+    ) { _ in model.protect() }
     .onOpenURL { model.callback($0) }
     .photosPicker(isPresented: $model.picker, selection: $chosen, matching: .images)
     .onChange(of: chosen) { _, value in
@@ -77,9 +83,10 @@ struct Root: View {
         chosen = nil
       }
     }
-    .sheet(isPresented: $settings) { Preferences(model: model) }
+    .sheet(isPresented: $model.settings) { Preferences(model: model) }
     .sheet(item: $model.sheet) { item in
       switch item {
+      case .browse(let page): VoiceBrowser(url: page).presentationDetents([.large])
       case .share(let text): ShareSheet(text: text)
       case .draft(.message, let text):
         MessageDraft(bodyText: text, done: model.finishEditor).interactiveDismissDisabled()
@@ -126,7 +133,7 @@ struct Root: View {
       let until = UserDefaults.standard.object(forKey: ShortcutInbox.key) as? Date
     else { return }
     UserDefaults.standard.removeObject(forKey: ShortcutInbox.key)
-    if until > Date(), !voice.listening, model.sheet == nil, !settings, !model.picker {
+    if until > Date(), !voice.listening, model.sheet == nil, !model.settings, !model.picker {
       model.talk()
     }
   }
@@ -135,10 +142,12 @@ struct Root: View {
 struct Home: View {
   @ObservedObject var model: Assistant
   @ObservedObject var voice: Voice
+  @State private var showRecordingInfo = false
   @FocusState var keyboard: Bool
   @Environment(\.colorScheme) private var color
   var status: String {
-    if voice.listening { return "Listening" }
+    if voice.listening { return model.capture.armed ? "Recording draft · 45s max" : "Listening" }
+    if model.waitingForChat { return "Waiting for Shortcuts" }
     if voice.speaking { return "Speaking" }
     if model.busy { return "Working" }
     return "Ready"
@@ -172,9 +181,11 @@ struct Home: View {
             voice.listening ? "Finish speaking" : "Start listening"
           )
           .accessibilityHint("One request at a time. Tap again to finish.")
-          .accessibilityIdentifier("microphone")
+          .accessibilityIdentifier("microphone").accessibilityInputLabels([
+            "Microphone", "Start listening", "Talk to Moot",
+          ])
           Text(status).font(.headline).foregroundStyle(.secondary)
-          if voice.speaking || voice.listening || model.busy {
+          if voice.speaking || voice.listening || model.busy || model.waitingForChat {
             Button("Stop", systemImage: "stop.fill") { model.send("stop") }
               .controlSize(.large).buttonStyle(.bordered).accessibilityIdentifier("stop")
           }
@@ -192,6 +203,13 @@ struct Home: View {
           )
           .accessibilityIdentifier("answer").textSelection(.enabled)
           if !voice.status.isEmpty { Text(voice.status).font(.callout).foregroundStyle(.secondary) }
+          if model.showProviderSetup {
+            Button("Choose chat provider") {
+              model.cancel()
+              model.settings = true
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+          }
           if model.saveWarning {
             Text("Local storage is unavailable. New changes may be lost.").foregroundStyle(.orange)
           }
@@ -204,7 +222,22 @@ struct Home: View {
           }.buttonStyle(.bordered).controlSize(.large)
         } else if !voice.listening && !model.busy {
           VStack(spacing: 6) {
+            suggestion("Record a voice draft", icon: "waveform.badge.mic") {
+              showRecordingInfo = true
+            }.disabled(!model.input.isEmpty)
+              .confirmationDialog(
+                "Record one voice draft?", isPresented: $showRecordingInfo,
+                titleVisibility: .visible
+              ) {
+                Button("Start recording") { model.startDraft() }
+                Button("Cancel", role: .cancel) {}
+              } message: {
+                Text(
+                  "Recording can continue after switching apps for up to 45 seconds. Return to Moot to stop or send. Nothing runs automatically."
+                )
+              }
             suggestion("Choose a screenshot", icon: "photo") { model.choose() }
+            suggestion("Browse Wikipedia", icon: "globe") { model.send("Open Wikipedia") }
             suggestion("Phone actions", icon: "iphone") { model.selected = 3 }
             suggestion("Add a task", icon: "plus.circle") {
               model.input = "Add task "
@@ -347,6 +380,8 @@ struct Preferences: View {
   var body: some View {
     NavigationStack {
       Form {
+        ProviderSettings(model: model)
+        NavigationLink("Hands-free access") { SystemAccessGuide() }
         Section("Voice") {
           Toggle("Speak replies", isOn: model.$aloud)
           Toggle("Button sounds", isOn: $sounds)
@@ -356,15 +391,6 @@ struct Preferences: View {
           ).font(.footnote)
           Slider(value: model.$speed, in: 0.3...0.62, step: 0.01) { Text("Speech rate") }
             .accessibilityLabel("Speech rate")
-        }
-        Section {
-          Toggle("On-device chat", isOn: model.$useModel).disabled(!model.available)
-        } footer: {
-          Text(
-            model.available
-              ? "General questions use the Apple model on this device. Chat can’t run actions."
-              : "Apple’s on-device model is unavailable. Voice commands and typed shortcuts still work where supported."
-          )
         }
         Section("Try saying") {
           ForEach(

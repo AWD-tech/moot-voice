@@ -6,9 +6,108 @@ import SwiftUI
 @MainActor final class Assistant: ObservableObject {
   private let phone = PhoneActions()
   @Published var deviceRequest: DeviceCommand?
+  @AppStorage("chatProvider") private var savedProvider = ""
+  @AppStorage("providerNames") private var savedNames = Data()
+  var provider: ChatProvider {
+    get { ChatProvider(rawValue: savedProvider) ?? (useModel && available ? .apple : .off) }
+    set {
+      objectWillChange.send()
+      cancel()
+      previous = []
+      savedProvider = newValue.rawValue
+    }
+  }
+  private var names: [String: String] {
+    (try? JSONDecoder().decode([String: String].self, from: savedNames)) ?? [:]
+  }
+  var providerShortcut: String {
+    get { names[provider.rawValue] ?? provider.suggestedName }
+    set {
+      objectWillChange.send()
+      var updated = names
+      updated[provider.rawValue] = String(newValue.prefix(120))
+      savedNames = (try? JSONEncoder().encode(updated)) ?? savedNames
+    }
+  }
+  @Published var settings = false
+  @Published var showProviderSetup = false
+  @Published private(set) var waitingForChat = false
+  private var chat = ChatExchange()
+  private var chatExpiry: Task<Void, Never>?
+  private var handoff = UUID()
+  private func endChat() {
+    chatExpiry?.cancel()
+    chatExpiry = nil
+    handoff = UUID()
+    chat.cancel()
+    waitingForChat = false
+  }
   func callback(_ url: URL) {
-    guard let status = phone.handle(url), !busy, offer == nil, sheet == nil else { return }
+    guard !busy, offer == nil, sheet == nil, !settings else { return }
+    if let response = chat.receive(url) {
+      endChat()
+      request = provider == .other ? providerShortcut : provider.rawValue
+      if case .answer = response { reply(response.text) } else { reply(response.text, read: false) }
+      return
+    }
+    guard !waitingForChat, let status = phone.handle(url) else { return }
     reply(status, read: false)
+  }
+  private func ask(_ question: ChatRequest) {
+    guard provider == question.provider, providerShortcut == question.name,
+      UIApplication.shared.applicationState == .active, let url = chat.begin(question)
+    else {
+      reply("Check the chat shortcut in Settings.", read: false)
+      return
+    }
+    let id = UUID()
+    handoff = id
+    waitingForChat = true
+    reply("Waiting for Shortcuts…", read: false)
+    chatExpiry = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(120))
+      guard let self, !Task.isCancelled, self.handoff == id else { return }
+      self.endChat()
+      self.reply(ChatExchange.Outcome.expired.text, read: false)
+    }
+    UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+      guard let self, !opened, self.handoff == id else { return }
+      self.endChat()
+      self.reply("Couldn’t open Shortcuts. Check that it’s installed.", read: false)
+    }
+  }
+  @Published private(set) var capture = SpokenDraft()
+  private var away = false
+  func startDraft() {
+    guard input.isEmpty else {
+      reply("Send or clear your draft first.", read: false)
+      return
+    }
+    cancel()
+    selected = 0
+    capture.startCapture()
+    voice.toggle()
+  }
+  private func presentDraft() {
+    guard capture.armed, !voice.listening else { return }
+    guard let text = capture.take(), input.isEmpty else {
+      reply("No new voice draft.", read: false)
+      return
+    }
+    input = text
+    reply("Review your words, then tap Send.", read: false)
+  }
+  func foreground() {
+    away = false
+    presentDraft()
+  }
+  func protect() {
+    cancel()
+    clearImage()
+    request = ""
+    answer = "Ready"
+    lastSpoken = ""
+    previous = []
   }
   @Published private(set) var bindings: [ShortcutBinding] = []
   func canAdd(phrase: String, name: String) -> Bool {
@@ -62,9 +161,11 @@ import SwiftUI
   enum Prompt: Identifiable {
     case share(String)
     case event
+    case browse(URL)
     case draft(PhoneCommand.Draft, String)
     var id: Int {
       if case .event = self { return 1 }
+      if case .browse = self { return 2 }
       return 0
     }
   }
@@ -98,6 +199,12 @@ import SwiftUI
     }
     voice.onText = { [weak self] text in
       guard let self else { return }
+      if self.capture.armed {
+        self.capture.finish(text)
+        if !self.away { self.presentDraft() }
+        return
+      }
+      guard !self.away else { return }
       self.send(text)
       if self.voiceReview { self.spokenReview = self.offer?.id }
     }
@@ -119,6 +226,13 @@ import SwiftUI
     return false
   }
   func cancel() {
+    endChat()
+    phone.invalidate()
+    cancelLocal()
+  }
+  private func cancelLocal() {
+    capture = SpokenDraft()
+    showProviderSetup = false
     work?.cancel()
     work = nil
     generation = UUID()
@@ -142,10 +256,11 @@ import SwiftUI
   }
   private var answerFromImage = false
   func background() {
-    cancel()
+    away = true
+    if !capture.leave(recording: voice.capturing) { cancelLocal() }
     clearImage()
     request = ""
-    answer = "Ready"
+    answer = waitingForChat ? "Waiting for Shortcuts…" : "Ready"
     lastSpoken = ""
     previous = []
   }
@@ -198,10 +313,17 @@ import SwiftUI
       if supervised {
         deviceRequest = action
         selected = 3
+      } else if case .sum(let a, let b) = action {
+        reply("\(a) + \(b) = \(a + b)")
+      } else if case .show(let app) = action {
+        reply(
+          "With Apple Voice Control on, say “Open \(app.rawValue)”. Or link this request to an Open App shortcut in Phone."
+        )
       } else {
         reply(
-          "This needs a supervised session. You can also link this phrase to a shortcut in Phone."
-        )
+          NativeGuide.instructions(text)
+            ?? "This needs a supervised session. You can also link this phrase to a shortcut in Phone.",
+          read: false)
       }
       return
     }
@@ -297,7 +419,9 @@ import SwiftUI
       }
       answerFromImage = true
     case .guidance:
-      reply("Use Voice Control for taps, or link this phrase to a shortcut in Phone.")
+      reply(
+        NativeGuide.instructions(text)
+          ?? "Use Voice Control for taps, or link this phrase to a shortcut in Phone.", read: false)
     case .conversation(let question): converse(question)
     }
   }
@@ -312,7 +436,13 @@ import SwiftUI
     }
     voice.cue(.confirm)
     switch action {
+    case .chat(let question): ask(question)
     case .destination(let destination):
+      if case .browse = destination, let page = destination.url {
+        approvedSheet = .browse(page)
+        reply("Opening a private web view.", read: false)
+        return
+      }
       if case .draft(let kind, let text) = destination {
         if kind == .message && !MFMessageComposeViewController.canSendText() {
           reply("Messages is unavailable on this device.")
@@ -421,10 +551,23 @@ import SwiftUI
     }
   }
   private func converse(_ question: String) {
-    guard useModel, available, Snapshot.canReadAloud(question) else {
-      reply(
-        "Try “Note buy milk”, “List tasks” or “Read screenshot”. Chat needs an available on-device model enabled in Settings."
-      )
+    guard Snapshot.canReadAloud(question) else {
+      reply("This may contain private information. Remove codes or secrets first.", read: false)
+      return
+    }
+    if provider.external {
+      let chat = ChatRequest(provider: provider, name: providerShortcut, text: question)
+      guard chat.valid else {
+        showProviderSetup = true
+        reply("Check the shortcut name and use one line of up to 500 characters.", read: false)
+        return
+      }
+      review(.chat(chat))
+      return
+    }
+    guard provider == .apple, available else {
+      showProviderSetup = true
+      reply("Choose a chat provider to ask questions using your account.", read: false)
       return
     }
     if #available(iOS 26, macCatalyst 26, *) {

@@ -10,6 +10,34 @@ import UIKit
     defaults.set(false, forKey: "interactionSounds")
     let model = Assistant(persist: false)
     model.aloud = false
+    model.provider = .off
+    model.send("Which planet has rings?")
+    precondition(model.showProviderSetup && model.offer == nil)
+    model.provider = .chatGPT
+    model.providerShortcut = "My AI"
+    model.voice.onText?("Which planet has rings?")
+    precondition(
+      model.offer?.action
+        == .chat(ChatRequest(provider: .chatGPT, name: "My AI", text: "Which planet has rings?")))
+    let chatTicket = model.offer!.id
+    model.provider = .gemini
+    precondition(model.providerShortcut == "Ask Gemini" && model.offer == nil)
+    model.confirm(chatTicket)
+    precondition(!model.waitingForChat)
+    model.provider = .chatGPT
+    precondition(model.providerShortcut == "My AI")
+    model.send("Calculator now")
+    precondition(model.answer.contains("Open Calculator") && model.offer == nil)
+    model.voice.onText?("Calculate 23 plus 19")
+    precondition(model.answer == "23 + 19 = 42")
+    model.send("My password is sensitive")
+    precondition(model.offer == nil)
+    model.send("List tasks")
+    precondition(model.offer == nil)
+    model.provider = .off
+    print(
+      "Passed provider routing, changed provider rejection, sensitive text and calculator requests."
+    )
     model.voice.onText?("Draft message Leaving now")
     precondition(model.offer?.action == .destination(.draft(.message, "Leaving now")))
     model.cancel()

@@ -47,7 +47,13 @@ enum DeviceCommand: Codable, Equatable, Sendable {
   }
   static func parse(_ text: String) -> Self? {
     let lower = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
-    if let app = DeviceApp.allCases.first(where: { lower == "open " + $0.rawValue.lowercased() }) {
+    if let app = DeviceApp.allCases.first(where: {
+      let name = $0.rawValue.lowercased()
+      return [
+        name, name + " now", "open " + name, "open the " + name, "launch " + name,
+        "open " + name + " now", "launch " + name + " now",
+      ].contains(lower)
+    }) {
       return .show(app)
     }
     for page in Page.allCases {
