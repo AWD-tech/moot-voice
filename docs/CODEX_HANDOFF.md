@@ -92,20 +92,19 @@ xcrun devicectl device process launch --device 40EE6E6F-2D65-53A2-BA70-6BAAA8415
   - `visionKeyConfigured=true model=openai/gpt-4.1-mini`
 
 ### Immediate Next Tasks for Codex (Priority Order)
-1. **Verify Live On-Device Pairing & CoreDevice Execution (P0 — First!)**
-   - Once the user completes the 1-time 6-digit PIN entry in *Phone → Standalone Phone Control → Pair this iPhone (Standalone)* + *Settings → Privacy & Security → Developer Mode → Moot*:
-   - Run the `--standalone-selftest` launch above via `devicectl --console` and inspect real hardware output for:
-     - `driver.connect(plistBase64:)` over `10.7.0.1:49152` (verify port `49152` vs dynamic Bonjour `_remotepairing._tcp` port on iOS 27.2.1!).
-     - **Important watch-out:** If `10.7.0.1:49152` refuses connection on iOS 27.2.1, check whether the iPhone's `remoted` listens on a dynamic `_remotepairing._tcp` port! Adding a 40-line `NWBrowser` / `NetServiceBrowser` discovery for `_remotepairing._tcp` (matching `peerID` / local device) and passing that discovered port instead of hardcoding `49152` is the exact fix if `49152` isn't static on iOS 27.2.1.
-     - Verify `captureFrame()`, `openApp("com.apple.calculator")`, `tap`, `swipe`, `typeText`, and `pressHome` live on hardware.
-     - Verify **live microphone + CoreDevice simultaneously** (confirming omitting `DisplayServiceClient` keeps mic active).
-2. **Extended Background Execution (`BGContinuedProcessingTask` + Live Activity) (P1)**
-   - Wire `BGContinuedProcessingTask` (iOS 26+, see `skydive-ios`'s `ContinuedWork.swift` pattern) into `StandaloneAgentSession` so multi-step loops running in other apps aren't capped by `UIApplication.beginBackgroundTask` (~30s).
-   - Update `ListeningWidget` (`ListeningActivity.swift`) to show active agent step progress + Stop / Approval needed status on the Lock Screen & Dynamic Island.
-3. **Live Vision Loop End-to-End Tuning & Cleanup (P1/P2)**
-   - Run 3 real unplugged multi-step voice tests on the iPhone 13 (e.g., Notes creation, Calculator arithmetic, and a high-risk action verifying `AgentApprovalSheet` pauses before Send/Pay).
-   - Tune `AgentLoopConfiguration.settleDelaySeconds`, prompt bundle-ID hints (pass common installed app bundle IDs from `DeviceApp.allCases` into `VisionAutomationClient.systemPrompt`), and error recovery on transient CoreDevice disconnects (auto-reconnect tunnel + RSD before failing).
-   - Once standalone CoreDevice is proven E2E on hardware, retire/delete the legacy XCUITest `Moot Trial` scaffolding (`iphone/Scripts/build-trial`, `iphone/Helper/*`, `iphone/App/CalculatorSession.swift`, `iphone/App/GestureCoach.swift`, `iphone/Lab/PhonePlan.swift`, `TrialSection`, `GestureStudio`) and update `iphone/README.md`.
-4. **Commit / PR Hygiene**
-   - Remove the temporary `--standalone-selftest` launch hook once live hardware verification is recorded, or keep it strictly under `#if DEBUG`.
-   - Never commit `.build/`, `iphone/CoreDeviceRust/target/`, signing profiles, or API keys.
+1. **Replace OpenRouter/OpenAI HTTP Planner with Codex Subscription + Skydive WebRTC API (P0 — User Requirement)**
+   - User explicitly requires **using ONLY their Codex / ChatGPT subscription** (which has Skydive access) — no separate OpenRouter/OpenAI API key.
+   - Reference implementation (Apache-2.0): `JuanQuenga/skydive-ios` (`Examples/CellUseDemo/GlideAccount.swift`, `BrowserLogin.swift`, `GlideLive.swift`, `GlideCommands.swift`).
+   - Add SPM dependency `https://github.com/stasel/WebRTC.git` (`exactVersion: 159.0.0`) to `iphone/project.yml`.
+   - Implement Codex/ChatGPT OAuth sign-in (`https://auth.openai.com/oauth/authorize` + device flow `https://auth.openai.com/api/accounts/deviceauth/usercode`, `client_id: app_EMoamEEZ73f0CkXaXp7hrann`) with device-only Keychain token storage and automatic refresh.
+   - Connect directly to `POST https://chatgpt.com/realtime/sd` (`type: "skydive"`, `transport: {type: "webrtc", dcid: 0, sdp}`) streaming live mic audio + CoreDevice PNG screenshots from `MootCoreDevice` and translating Skydive `computer.click` / `drag` / `scroll` / `text` / `press` / `ink` events directly into `CoreDevicePhoneDriver` (retaining `ActionFencer` / risk confirmation for Send/Pay/Delete).
+2. **Hovering Floating Overlay (`AVPictureInPictureController`) + Always-Ready Wake Phrase Across Apps (P0 — User Requirement)**
+   - Stock iOS forbids Android-style `SYSTEM_ALERT_WINDOW` overlays. Implement a **Picture-in-Picture (`AVPictureInPictureController` + `AVSampleBufferDisplayLayer`) floating status orb/pill** that hovers over every app (works on iPhone 13 without Dynamic Island!) paired with `UIBackgroundModes: audio` (`AVAudioSession` `.playAndRecord` + `.mixWithOthers`) so Moot stays alive in the background across app switches without ever needing to manually reopen the app.
+   - Gate commands either via local `"Hey Moot"` wake-phrase detection (rotating `SFSpeechRecognizer` / audio VAD) or Skydive's continuous duplex voice session, with instant voice `"Stop"` / PiP pause control.
+3. **Complete & Verify Live On-Device Pairing & CoreDevice Execution (P0)**
+   - Live `--standalone-selftest` on 2026-12-20 confirmed `paired=false` on the iPhone 13 (`40EE6E6F-2D65-53A2-BA70-6BAAA84159AA`). Once the user completes the 1-time 6-digit Developer Mode pairing in *Phone → Standalone Phone Control → Pair this iPhone (Standalone)* + *Settings → Privacy & Security → Developer Mode → Moot*:
+   - Run `--standalone-selftest` via `devicectl --console` and verify `driver.connect()` over `10.7.0.1:49152` (if `49152` isn't static on iOS 27.2.1, add `NWBrowser` / `NetServiceBrowser` discovery for `_remotepairing._tcp` to resolve the live port dynamically).
+   - Verify live `captureFrame()`, `openApp`, `tap`, `swipe`, `typeText`, `pressHome`, and simultaneous live microphone audio.
+4. **Extended Background Execution & Legacy XCUITest Cleanup (P1/P2)**
+   - Wire `BGContinuedProcessingTask` (iOS 26+) + `ListeningWidget` status updates.
+   - Once standalone CoreDevice + Skydive WebRTC + PiP overlay is proven E2E on hardware, remove the legacy XCUITest `Moot Trial` scaffolding (`iphone/Scripts/build-trial`, `iphone/Helper/*`, `iphone/App/CalculatorSession.swift`, `iphone/App/GestureCoach.swift`, `iphone/Lab/PhonePlan.swift`).
