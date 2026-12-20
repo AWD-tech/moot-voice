@@ -43,7 +43,9 @@ targetTemplates:
         CFBundleDisplayName: $(MOOT_DISPLAY_NAME)
         UILaunchScreen: {}
         NSSupportsLiveActivities: true
-        UIBackgroundModes: [audio]
+        NSSupportsLiveActivitiesFrequentUpdates: true
+        UIBackgroundModes: [audio, processing]
+        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).agent.*"]
         NSContactsUsageDescription: Find the one contact and phone number you name for a Messages draft. You review the recipient and message before continuing.
         NSRemindersFullAccessUsageDescription: Add a reminder you approve and verify the new record by its identifier.
         CFBundleURLTypes:
@@ -51,28 +53,63 @@ targetTemplates:
             CFBundleURLSchemes: ["$(MOOT_CALLBACK)"]
         NSMicrophoneUsageDescription: Choose Keep listening across apps to use voice commands until you stop or the session is interrupted. Audio is processed on this iPhone.
         NSSpeechRecognitionUsageDescription: Transcribe requests on this device.
-        NSLocalNetworkUsageDescription: Find your Mac on this network when you choose to pair.
-        NSBonjourServices: [_mootpair._tcp]
+        NSLocalNetworkUsageDescription: Find your Mac or pair on-device CoreDevice control on this iPhone.
+        NSBonjourServices:
+          - _mootpair._tcp
+          - _remotepairing-pairable-host._tcp
+          - _remotepairing._tcp
+          - _remotepairing-manual-pairing._tcp
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
 targets:
   MootMobile:
     templates: [Phone]
-    sources: [Developer,Lab,NativeWoof]
+    sources: [Developer, Lab, Tunnel, Agent, NativeWoof]
     dependencies:
       - sdk: Accelerate.framework
+      - sdk: NetworkExtension.framework
+      - framework: ../.build/MootCoreDevice.xcframework
+        embed: false
       - target: ListeningWidget
+        embed: true
+      - target: MootTunnel
         embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.mootvoice.mobile
+        CODE_SIGN_ENTITLEMENTS: Config/MootMobile.entitlements
         SWIFT_OBJC_BRIDGING_HEADER: NativeWoof/WoofBridge.h
         CLANG_CXX_LANGUAGE_STANDARD: c++17
         GCC_OPTIMIZATION_LEVEL: 3
         GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) ACCELERATE_NEW_LAPACK=1"
         MOOT_DISPLAY_NAME: Moot
         MOOT_CALLBACK: moot-mobile
+  MootTunnel:
+    platform: iOS
+    type: app-extension
+    sources:
+      - path: Tunnel/TunnelConfiguration.swift
+      - path: Tunnel/LocalPacketRoute.swift
+      - path: Tunnel/MootPacketTunnelProvider.swift
+      - path: TunnelExtension/PacketTunnelProvider.swift
+    dependencies:
+      - sdk: NetworkExtension.framework
+    info:
+      path: Config/MootTunnel.plist
+      properties:
+        CFBundleDisplayName: Moot Local Tunnel
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.mootvoice.mobile.tunnel
+        CODE_SIGN_ENTITLEMENTS: Config/MootTunnel.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MOOT_TUNNEL_EXTENSION"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        SUPPORTS_MACCATALYST: NO
   ListeningWidget:
     platform: iOS
     type: app-extension

@@ -38,6 +38,72 @@ enum AutomationProvider {
     }
     throw URLError(.timedOut)
   }
+  private static let providerDefaultsKey = "visionProvider"
+  private static let modelDefaultsKey = "visionModel"
+
+  static func visionConfig() -> VisionProviderConfig {
+    let defaults = UserDefaults.standard
+    let provider = defaults.string(forKey: providerDefaultsKey).flatMap(VisionProvider.init(rawValue:)) ?? .openRouter
+    let model = defaults.string(forKey: modelDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let resolvedModel = (model?.isEmpty == false) ? model! : provider.defaultModel
+    return VisionProviderConfig(provider: provider, model: resolvedModel)
+  }
+
+  static func setVisionConfig(provider: VisionProvider, model: String) {
+    let defaults = UserDefaults.standard
+    defaults.set(provider.rawValue, forKey: providerDefaultsKey)
+    let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+    defaults.set(trimmed.isEmpty ? provider.defaultModel : trimmed, forKey: modelDefaultsKey)
+  }
+
+  private static func visionKeyQuery(for provider: VisionProvider) -> [String: Any] {
+    if provider == .openRouter { return query }
+    return [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "org.mootvoice.mobile.automation",
+      kSecAttrAccount as String: "openai-vision",
+      kSecAttrSynchronizable as String: false
+    ]
+  }
+
+  static func readVisionKey() -> String? {
+    #if MOOT_SMOKE || targetEnvironment(macCatalyst)
+    return nil
+    #else
+    let cfg = visionConfig()
+    var request = visionKeyQuery(for: cfg.provider)
+    request[kSecReturnData as String] = true
+    var item: CFTypeRef?
+    guard SecItemCopyMatching(request as CFDictionary, &item) == errSecSuccess,
+          let data = item as? Data else { return nil }
+    return String(data: data, encoding: .utf8)
+    #endif
+  }
+
+  static func storeVisionKey(_ key: String, for provider: VisionProvider) -> Bool {
+    let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard provider.isValidAPIKey(trimmed) else { return false }
+    #if MOOT_SMOKE || targetEnvironment(macCatalyst)
+    return false
+    #else
+    let base = visionKeyQuery(for: provider)
+    var values = base
+    values[kSecValueData as String] = Data(trimmed.utf8)
+    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    let status = SecItemAdd(values as CFDictionary, nil)
+    if status == errSecDuplicateItem {
+      return SecItemUpdate(base as CFDictionary, [kSecValueData as String: Data(trimmed.utf8)] as CFDictionary) == errSecSuccess
+    }
+    return status == errSecSuccess
+    #endif
+  }
+
+  static func disconnectVisionKey(for provider: VisionProvider) {
+    #if !MOOT_SMOKE && !targetEnvironment(macCatalyst)
+    SecItemDelete(visionKeyQuery(for: provider) as CFDictionary)
+    #endif
+  }
+
   static func read() -> String? {
     if chatGPT { return nil }
     #if MOOT_SMOKE || targetEnvironment(macCatalyst)

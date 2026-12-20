@@ -17,6 +17,8 @@ for target in iphoneos iphonesimulator; do
     fi
     test -d "$directory/MootDriver-Runner.app/PlugIns/MootDriver.xctest"
     test ! -e "$directory/MootMobile.app/PlugIns/MootDriver.xctest"
+    test -d "$directory/MootMobile.app/PlugIns/MootTunnel.appex"
     test -d "$directory/MootMobile.app/Metadata.appintents"
-    echo "Passed device separation and App Intent package checks for $target."
+    grep -q 'moot_cd_abi_version' "$directory/consumer-symbols.txt"
+    echo "Passed standalone tunnel, CoreDevice link, device separation and App Intent checks for $target."
 done

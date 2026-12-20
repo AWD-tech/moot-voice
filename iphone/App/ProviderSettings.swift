@@ -4,32 +4,52 @@ struct ProviderSettings: View {
   @ObservedObject var model: Assistant
   @Environment(\.openURL) private var openURL
   @State private var shortcutUnavailable = false
-  @State private var routerKey = ""
+  @State private var apiKeyInput = ""
   @State private var invalid = false
+  @State private var selectedVisionProvider: VisionProvider = AutomationProvider.visionConfig().provider
+  @State private var selectedVisionModel: String = AutomationProvider.visionConfig().model
+
   var body: some View {
     Section {
-      if AutomationProvider.chatGPT { Label("ChatGPT · Mac session", systemImage: "checkmark.circle") } else if model.directActions {
-        Label("OpenRouter · Free models", systemImage: "checkmark.circle")
-        Button("Disconnect OpenRouter", role: .destructive) {
-          AutomationProvider.disconnect()
+      Picker("Vision provider", selection: $selectedVisionProvider) {
+        ForEach(VisionProvider.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+      }
+      .onChange(of: selectedVisionProvider) { _, newProvider in
+        selectedVisionModel = newProvider.defaultModel
+        AutomationProvider.setVisionConfig(provider: newProvider, model: selectedVisionModel)
+        model.reloadActions()
+      }
+      Picker("Vision model", selection: $selectedVisionModel) {
+        ForEach(selectedVisionProvider.presetModels, id: \.self) { Text($0).tag($0) }
+      }
+      .onChange(of: selectedVisionModel) { _, newModel in
+        AutomationProvider.setVisionConfig(provider: selectedVisionProvider, model: newModel)
+      }
+      if AutomationProvider.chatGPT {
+        Label("ChatGPT · Mac session", systemImage: "checkmark.circle")
+      } else if model.directActions {
+        Label("\(selectedVisionProvider.rawValue) · \(selectedVisionModel)", systemImage: "checkmark.circle")
+        Button("Disconnect \(selectedVisionProvider.rawValue)", role: .destructive) {
+          AutomationProvider.disconnectVisionKey(for: selectedVisionProvider)
           model.reloadActions()
         }
       } else {
-        DisclosureGroup("Connect OpenRouter") {
-          SecureField("OpenRouter API key", text: $routerKey)
+        DisclosureGroup("Connect \(selectedVisionProvider.rawValue)") {
+          SecureField("\(selectedVisionProvider.rawValue) API key", text: $apiKeyInput)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
           Button("Connect") {
-            invalid = !AutomationProvider.store(routerKey.trimmingCharacters(in: .whitespacesAndNewlines))
-            routerKey = ""
+            AutomationProvider.setVisionConfig(provider: selectedVisionProvider, model: selectedVisionModel)
+            invalid = !AutomationProvider.storeVisionKey(apiKeyInput, for: selectedVisionProvider)
+            apiKeyInput = ""
             if !invalid { model.reloadActions() }
-          }.disabled(routerKey.isEmpty)
-          if invalid { Text("Check the key and unlock this iPhone.") }
+          }.disabled(apiKeyInput.isEmpty)
+          if invalid { Text("Check the key format and unlock this iPhone.") }
         }
       }
     } header: {
-      Text("Background actions")
+      Text("Standalone Vision Agent")
     } footer: {
-      Text(AutomationProvider.chatGPT ? "This session uses ChatGPT through Codex on your Mac for public Instagram profile checks." : "Free models only. Sends the action request, a matching X caption or text from a screenshot you request. The key stays in this iPhone’s Keychain. Other voices can trigger actions.")
+      Text("Sends downscaled portrait screenshots (~804px JPEG) and your goal to the vision model you choose. Your API key stays in this iPhone’s device-only Keychain.")
     }
     Section {
       Picker("Provider", selection: $model.provider) {

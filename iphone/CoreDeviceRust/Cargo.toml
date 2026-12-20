@@ -1,0 +1,47 @@
+[package]
+name = "moot-coredevice"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+description = "Standalone on-device Apple CoreDevice & RemotePairing transport for Moot iOS (no XCUITest, no mic-muting DisplayService stream)"
+
+[lib]
+name = "moot_coredevice"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+idevice = { version = "=0.1.68", default-features = false, features = ["aws-lc", "core_device_proxy", "rsd", "tunnel_tcp_stack", "display_stream"] }
+tokio = { version = "1.43", features = ["rt-multi-thread", "net", "time", "sync", "io-util"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+png = "0.18"
+plist = "1.8"
+plist-macro = "0.1.6"
+uuid = { version = "1", features = ["v4"] }
+ed25519-dalek = { version = "3", features = ["alloc", "rand_core"] }
+x25519-dalek = { version = "3", features = ["getrandom"] }
+rand = "0.10"
+subtle = "2.6"
+hkdf = "0.12"
+chacha20poly1305 = "0.10"
+idevice-srp = "0.6"
+siphasher = "1"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+hmac = "0.12"
+sha1 = "0.10"
+thiserror = "2.0"
+tracing = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "debuginfo"

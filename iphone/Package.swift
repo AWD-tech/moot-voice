@@ -6,5 +6,11 @@ let package = Package(
     targets: [
         .target(name: "MootCore", path: "Core"),
         .target(name: "MootLab", path: "Lab"),
-        .testTarget(name: "MootCoreTests", dependencies: ["MootCore","MootLab"], path: "Tests")
+        .target(name: "MootTunnel", path: "Tunnel"),
+        .target(name: "MootAgent", path: "Agent"),
+        .testTarget(
+            name: "MootCoreTests",
+            dependencies: ["MootCore", "MootLab", "MootTunnel", "MootAgent"],
+            path: "Tests"
+        )
     ])

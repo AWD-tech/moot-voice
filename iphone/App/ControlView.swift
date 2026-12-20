@@ -11,6 +11,7 @@ struct ControlView: View {
   var body: some View {
     NavigationStack {
       List {
+        StandaloneControlSection(session: model.standalone)
         TrialSection(session: model.calculator, review: model.reviewNavigation)
         GestureStudio(coach:model.gestures,session:model.calculator)
         WatchLearnSection(model: model, session: model.calculator)

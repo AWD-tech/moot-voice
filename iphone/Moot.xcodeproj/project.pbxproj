@@ -15,21 +15,27 @@
 		1DDED3258434814246DCDA12 /* WatchLearnView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E944A24678CB616EC33FF011 /* WatchLearnView.swift */; };
 		208FF05045809171B4E511FE /* DirectMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D05847547F175F0A34757365 /* DirectMessage.swift */; };
 		21249B5C1ADAB0D5FEDD19A5 /* Woof in Resources */ = {isa = PBXBuildFile; fileRef = 9B0324B25D68F3279F8395A6 /* Woof */; };
+		22B51BF1DF9EFCB57C3F1F94 /* LocalPacketRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6588B9396B62E69461D82EA3 /* LocalPacketRoute.swift */; };
 		23FF4A60C4595F3703C4C8F0 /* ListeningActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 296FF58E500FB2C18D4CA358 /* ListeningActivity.swift */; };
+		25B34BCB2B0CE789B8A4EE8E /* AgentAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F046661651F59FB2D13D02 /* AgentAction.swift */; };
 		26CC927EEB49FA7CF40A34AF /* PhonePlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = B38A46D8197C7C0D35B02966 /* PhonePlan.swift */; };
 		2D0E3DE52EC4615627971AE1 /* Assistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF9ED484B56BEAE1D6F95AA0 /* Assistant.swift */; };
+		309E5A9096A9DFD362B5EBA9 /* StandaloneAgentSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB8814EE8BC2625FA90B6E1A /* StandaloneAgentSession.swift */; };
 		31F67F096F1D2652DFA23A2D /* FeedEvidence.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7F5E9368E7A1C5E86A99D63 /* FeedEvidence.swift */; };
 		36938A6E9657A1731FAA0DD0 /* Accelerate.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B94579B6085F7CEE9FC3A8FF /* Accelerate.framework */; };
 		3697688D1E1298E6297B375B /* CalculatorSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90E84D0C1240A14A9C3CA78 /* CalculatorSession.swift */; };
 		391646F1B694B24109F6B03E /* DeviceCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4C7D0C2B7AEBEC9F8F2A7B /* DeviceCommand.swift */; };
 		3A856F206318EAC553DC2713 /* SpecificPost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 739DD76E60BB57A53CF6604B /* SpecificPost.swift */; };
 		3D3BAD6DD927FCD8173A219A /* moot.icon in Resources */ = {isa = PBXBuildFile; fileRef = 7B9E2D46B343C86C27D96B3E /* moot.icon */; };
+		401C16B7F62F07AA34CB7B3D /* OperationLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 129FF0CC6CDC924637B9E609 /* OperationLedger.swift */; };
 		44C276CF300D9A2CD9B5F292 /* Pad.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9129A6B3F2533C64A1BE125 /* Pad.swift */; };
 		4572540A8E5F667714E46F0A /* DevelopmentImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1060B558119D79E04A27338B /* DevelopmentImport.swift */; };
 		45760291EC496FDDE23292A2 /* WoofRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87FEA94BE7836BEB0BC927EB /* WoofRuntime.swift */; };
+		4C0BC166D9E4EA468A53B3E6 /* MootCoreDevice.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8268E575CA34506BD39AC8DD /* MootCoreDevice.xcframework */; };
 		4D99E42E4D4DD3A39B213174 /* SpecificPost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 739DD76E60BB57A53CF6604B /* SpecificPost.swift */; };
 		4E55162810AF7862D3C9667C /* ProfileTask.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2486C025F27D8EA458FFE918 /* ProfileTask.swift */; };
 		57F261F737415443E02D3745 /* GestureCoach.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7575845C596BF92515C9D0E7 /* GestureCoach.swift */; };
+		5C1B19271761C43FB006A77B /* TunnelConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = AECB2B10B7DA095B69391ACE /* TunnelConfiguration.swift */; };
 		5F68A43F7EFA9BF1EA2A3E90 /* SpokenCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31E58FF7C8987CEE33B78B0E /* SpokenCommand.swift */; };
 		60409DDE839F6076B8D985C4 /* WakePhrase.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEBDB1E7DB75028787521BD3 /* WakePhrase.swift */; };
 		635ACB7CAC5836E35E382C4C /* MacPairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4BECD1F784AF222D1E97075 /* MacPairingView.swift */; };
@@ -37,10 +43,13 @@
 		6C6B676378549B3EE659D395 /* DemoFrames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C41DA8C3F5D89278D5D1395 /* DemoFrames.swift */; };
 		6E090516D224B23C2AE63B3E /* PhoneCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92D25ACC26723E7E733CF51 /* PhoneCommand.swift */; };
 		6EC2896E622870B65DAE39C8 /* PhoneIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A06F77FAEA8853B57026C002 /* PhoneIntents.swift */; };
+		6F7D1E4B3775AEA94EA24B73 /* MootPacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 833873DC3364554FEFE8FE4D /* MootPacketTunnelProvider.swift */; };
 		70076643A2B6FFDED6275510 /* PhonePlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = B38A46D8197C7C0D35B02966 /* PhonePlan.swift */; };
 		747D274A92DA269BCE438778 /* DemoImportButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0AE31514F9D21E26F59690E /* DemoImportButton.swift */; };
+		76704FA3197E22B549EDB75B /* PhoneDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = C561AD08182288471D43C201 /* PhoneDriver.swift */; };
 		76B9C346CCB0DBD993112DAC /* WatchLearn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78C96A87489F90322260B80B /* WatchLearn.swift */; };
 		7798BB05BC5B6561EB9FF42D /* Decoder.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 467080726D061D4244997A08 /* Decoder.cpp */; };
+		7B404389C1ED875948860C61 /* LocalPacketRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6588B9396B62E69461D82EA3 /* LocalPacketRoute.swift */; };
 		7C8B06B7AFE5C69C8AB1075F /* MootDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92661ECF756962AB70DFB5B1 /* MootDriver.swift */; };
 		800E45A9C7442F164248760C /* SpokenCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31E58FF7C8987CEE33B78B0E /* SpokenCommand.swift */; };
 		808C66D5745BE17BEEB6BDC0 /* ChatProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0C27358F24F078F5C52A271 /* ChatProvider.swift */; };
@@ -49,7 +58,9 @@
 		87CD0476C136BE9235BBFF33 /* FeedEvidence.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7F5E9368E7A1C5E86A99D63 /* FeedEvidence.swift */; };
 		883D13A2A2B3AC2BFAC35827 /* PhoneActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0CDEA2216B6751E192C27EF /* PhoneActions.swift */; };
 		89B4F9BC9411AD9F57E275FE /* LiveCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF3BA8E97391099898243E71 /* LiveCommand.swift */; };
+		8DE3479C497116054DD01511 /* StandaloneControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E4DAA1AD16FBBFE2D22D51D /* StandaloneControlView.swift */; };
 		92C4D9721E6E3A18169EC93A /* ListeningActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 296FF58E500FB2C18D4CA358 /* ListeningActivity.swift */; };
+		99CC30731B106CDD4B9E5C9D /* NetworkExtension.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 81A154A35388FD030B23129C /* NetworkExtension.framework */; };
 		9A242ECCCA01C035CDD9502C /* ProfileTask.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2486C025F27D8EA458FFE918 /* ProfileTask.swift */; };
 		9AD7005A7E0A1F06D6918425 /* SpokenDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C0061A9C6055287858A6690 /* SpokenDraft.swift */; };
 		9E076656E37F0804832F9F0D /* MessageHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39740832E5EE2F5F39EAAA4C /* MessageHandoff.swift */; };
@@ -62,24 +73,35 @@
 		B2AA0B9635832F7B05413B35 /* GesturePlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D75E881E09E54059AA6CCEC /* GesturePlan.swift */; };
 		B3CE79E8C2529559DACFACA3 /* RunnerCredentials.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E07E05EF5B4EA0264315697 /* RunnerCredentials.swift */; };
 		B5E7D070FF469E90B5373665 /* ListeningWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFAB7C7341A702FE6427E270 /* ListeningWidget.swift */; };
+		B91995ED9D9C9BD77E07E431 /* ActionFencer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BFF85CCFF5907921D28548B /* ActionFencer.swift */; };
 		BB0E3AEB8C6F9F543E471542 /* RunnerClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73C713D4AE7084CB1E20F61A /* RunnerClient.swift */; };
+		BB1834CB2EE9E692DC116346 /* NetworkExtension.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 81A154A35388FD030B23129C /* NetworkExtension.framework */; };
 		BB2DA6525FD5D68C896775D3 /* LiveMic.swift in Sources */ = {isa = PBXBuildFile; fileRef = F21AC7BF9FE709152640DE09 /* LiveMic.swift */; };
+		BD0185B901AC10A8A72A60B5 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5585899AE438ABAB22CCEC88 /* PacketTunnelProvider.swift */; };
 		C0F94359401038791E8E35BE /* MootApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A4BBAED0938B8D3E6B0CBEF /* MootApp.swift */; };
 		C3546F928F51F6D6CFBF9595 /* AppResearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E0DEBE15187CAA2DCA5D47F /* AppResearch.swift */; };
+		CB1C719A8D8F3588D64605A8 /* AgentLoop.swift in Sources */ = {isa = PBXBuildFile; fileRef = A569C0EEB8693C48FFB0C3A0 /* AgentLoop.swift */; };
 		CC69DC5060903767E6B3C59A /* GesturePlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D75E881E09E54059AA6CCEC /* GesturePlan.swift */; };
 		D12A4850E2106381FFEC257C /* ReplyDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FB2CBD54ACDA321B016B365 /* ReplyDraft.swift */; };
+		D602D2AD6FF42777D23D51B8 /* MootPacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 833873DC3364554FEFE8FE4D /* MootPacketTunnelProvider.swift */; };
 		D796806675E60973C138CBC4 /* Translation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14EBCB0E0963C569FF5119C6 /* Translation.swift */; };
 		D7AF38AFA7F345170D3FDBBE /* PairingSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D41DE4087421F092B6FA789 /* PairingSession.swift */; };
+		D8378455A15954D56F121D7C /* VPNRouteCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B63E8C5FEB8B64288A32A5E /* VPNRouteCheck.swift */; };
+		D8B0C66AFF7193D175AA64FB /* MootTunnel.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CCFE9C1C4870678A7F3BE25F /* MootTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D901199FC4D5828085A65524 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AEECBDFD48366EB54D6018B /* Session.swift */; };
 		DB774000B75EC679386A2420 /* RunnerError.swift in Sources */ = {isa = PBXBuildFile; fileRef = F219BFD214FAE438359C7F59 /* RunnerError.swift */; };
 		DBAC077CAB42E1CE7054551A /* PhoneAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC9ED043B3A1B541F09957E0 /* PhoneAction.swift */; };
 		DE95768167800F11DDE05050 /* AppKnowledge.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAD15CFB3541C8758866B131 /* AppKnowledge.swift */; };
+		E1DC8ACB0B837ABD1AC471AB /* VisionAutomationClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EAC48A0A733632E85E811D6 /* VisionAutomationClient.swift */; };
 		E4CE61BB195D71674935BF8F /* TrialCredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12C76EAB02CF11515C3A9217 /* TrialCredentialStore.swift */; };
 		E5D811E170FEDC82422E8F2E /* AutomationProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD61D31912C93811A024ECF5 /* AutomationProvider.swift */; };
+		E86C633D4271CAFDD1937D46 /* TunnelConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = AECB2B10B7DA095B69391ACE /* TunnelConfiguration.swift */; };
 		EB927895B3A5C5ADAEAF2469 /* MacPairingLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BCAAFCD1FDD4E2293789DF9 /* MacPairingLink.swift */; };
 		EC7C4BB4DA7C1F6285654A8D /* ControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D523E98AC0B2AF9F48BC289 /* ControlView.swift */; };
 		F11561AAAFFE5E118C5C384D /* Envelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78B82A97BB2DB69B9242C1ED /* Envelope.swift */; };
+		F286C2BBABBE4D508C3434C5 /* MootTunnelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1A25BE20B25D9565B2674AD /* MootTunnelController.swift */; };
 		F7B228B5093634416CFA1817 /* Speech.cpp in Sources */ = {isa = PBXBuildFile; fileRef = D3667E47538949BE590624FD /* Speech.cpp */; };
+		FB4692F4A33367240A2C2DCC /* CoreDeviceBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4DF3696E32F73A09A5D061C /* CoreDeviceBridge.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -89,6 +111,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 79B0AE4C8D26FF0838233CC5;
 			remoteInfo = ListeningWidget;
+		};
+		D2879FED175044BD05EC1FD8 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B2A4BDDF9F4E0BE6F551658A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B2AD7A30C182E80292E7BB67;
+			remoteInfo = MootTunnel;
 		};
 		EA077F7D22A65090FABC3E25 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -107,6 +136,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				080CFDF50B2E0255BEA585BD /* ListeningWidget.appex in Embed Foundation Extensions */,
+				D8B0C66AFF7193D175AA64FB /* MootTunnel.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -117,6 +147,7 @@
 		0E07E05EF5B4EA0264315697 /* RunnerCredentials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerCredentials.swift; sourceTree = "<group>"; };
 		0FB2CBD54ACDA321B016B365 /* ReplyDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyDraft.swift; sourceTree = "<group>"; };
 		1060B558119D79E04A27338B /* DevelopmentImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevelopmentImport.swift; sourceTree = "<group>"; };
+		129FF0CC6CDC924637B9E609 /* OperationLedger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OperationLedger.swift; sourceTree = "<group>"; };
 		12C76EAB02CF11515C3A9217 /* TrialCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrialCredentialStore.swift; sourceTree = "<group>"; };
 		14EBCB0E0963C569FF5119C6 /* Translation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Translation.swift; sourceTree = "<group>"; };
 		18C346D2DF2146CB5BB93EB9 /* MootMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MootMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -130,10 +161,13 @@
 		467080726D061D4244997A08 /* Decoder.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = Decoder.cpp; sourceTree = "<group>"; };
 		4B8EC5E74628D9128B0A2C32 /* JSONValue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSONValue.swift; sourceTree = "<group>"; };
 		51FCBB9931D4B4DC9EE6CC69 /* Woof.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = Woof.cpp; sourceTree = "<group>"; };
+		5585899AE438ABAB22CCEC88 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
 		572A776F68D9438F12130891 /* MootCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MootCore.swift; sourceTree = "<group>"; };
 		5AEECBDFD48366EB54D6018B /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		5BCAAFCD1FDD4E2293789DF9 /* MacPairingLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPairingLink.swift; sourceTree = "<group>"; };
 		5D75E881E09E54059AA6CCEC /* GesturePlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GesturePlan.swift; sourceTree = "<group>"; };
+		5E4DAA1AD16FBBFE2D22D51D /* StandaloneControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StandaloneControlView.swift; sourceTree = "<group>"; };
+		6588B9396B62E69461D82EA3 /* LocalPacketRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalPacketRoute.swift; sourceTree = "<group>"; };
 		6A4BBAED0938B8D3E6B0CBEF /* MootApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MootApp.swift; sourceTree = "<group>"; };
 		6C0061A9C6055287858A6690 /* SpokenDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenDraft.swift; sourceTree = "<group>"; };
 		6D41DE4087421F092B6FA789 /* PairingSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingSession.swift; sourceTree = "<group>"; };
@@ -145,23 +179,35 @@
 		78B82A97BB2DB69B9242C1ED /* Envelope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Envelope.swift; sourceTree = "<group>"; };
 		78C96A87489F90322260B80B /* WatchLearn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLearn.swift; sourceTree = "<group>"; };
 		7B9E2D46B343C86C27D96B3E /* moot.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = moot.icon; sourceTree = "<group>"; };
+		7BFF85CCFF5907921D28548B /* ActionFencer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionFencer.swift; sourceTree = "<group>"; };
+		81A154A35388FD030B23129C /* NetworkExtension.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = NetworkExtension.framework; path = System/Library/Frameworks/NetworkExtension.framework; sourceTree = SDKROOT; };
+		8268E575CA34506BD39AC8DD /* MootCoreDevice.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = MootCoreDevice.xcframework; path = ../.build/MootCoreDevice.xcframework; sourceTree = "<group>"; };
+		833873DC3364554FEFE8FE4D /* MootPacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MootPacketTunnelProvider.swift; sourceTree = "<group>"; };
 		87FEA94BE7836BEB0BC927EB /* WoofRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WoofRuntime.swift; sourceTree = "<group>"; };
+		8B63E8C5FEB8B64288A32A5E /* VPNRouteCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VPNRouteCheck.swift; sourceTree = "<group>"; };
 		8C8110483BE45043A9407410 /* ListeningWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ListeningWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		92661ECF756962AB70DFB5B1 /* MootDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MootDriver.swift; sourceTree = "<group>"; };
 		9516A74C252C3EA1049C3EA2 /* ReadImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadImage.swift; sourceTree = "<group>"; };
 		9B0324B25D68F3279F8395A6 /* Woof */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Woof; path = App/Woof; sourceTree = SOURCE_ROOT; };
+		9EAC48A0A733632E85E811D6 /* VisionAutomationClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionAutomationClient.swift; sourceTree = "<group>"; };
 		A06F77FAEA8853B57026C002 /* PhoneIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneIntents.swift; sourceTree = "<group>"; };
 		A0CDEA2216B6751E192C27EF /* PhoneActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneActions.swift; sourceTree = "<group>"; };
 		A4BECD1F784AF222D1E97075 /* MacPairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPairingView.swift; sourceTree = "<group>"; };
+		A569C0EEB8693C48FFB0C3A0 /* AgentLoop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentLoop.swift; sourceTree = "<group>"; };
 		A591A228AA100FF1369F1E88 /* LocalContacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalContacts.swift; sourceTree = "<group>"; };
 		A9129A6B3F2533C64A1BE125 /* Pad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pad.swift; sourceTree = "<group>"; };
 		AC81C7849EEFEDF6B8085A11 /* NativeGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeGuide.swift; sourceTree = "<group>"; };
 		AE5B578F11596ED79578470B /* LabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabView.swift; sourceTree = "<group>"; };
+		AECB2B10B7DA095B69391ACE /* TunnelConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelConfiguration.swift; sourceTree = "<group>"; };
+		B1A25BE20B25D9565B2674AD /* MootTunnelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MootTunnelController.swift; sourceTree = "<group>"; };
 		B38A46D8197C7C0D35B02966 /* PhonePlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePlan.swift; sourceTree = "<group>"; };
 		B94579B6085F7CEE9FC3A8FF /* Accelerate.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Accelerate.framework; path = System/Library/Frameworks/Accelerate.framework; sourceTree = SDKROOT; };
 		BB5EBC9A9F01BDDA74B31250 /* Voice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
+		BB8814EE8BC2625FA90B6E1A /* StandaloneAgentSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StandaloneAgentSession.swift; sourceTree = "<group>"; };
 		BF3BA8E97391099898243E71 /* LiveCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveCommand.swift; sourceTree = "<group>"; };
 		BFAB7C7341A702FE6427E270 /* ListeningWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningWidget.swift; sourceTree = "<group>"; };
+		C561AD08182288471D43C201 /* PhoneDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDriver.swift; sourceTree = "<group>"; };
+		CCFE9C1C4870678A7F3BE25F /* MootTunnel.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = MootTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		CD61D31912C93811A024ECF5 /* AutomationProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationProvider.swift; sourceTree = "<group>"; };
 		D05847547F175F0A34757365 /* DirectMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectMessage.swift; sourceTree = "<group>"; };
 		D3667E47538949BE590624FD /* Speech.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = Speech.cpp; sourceTree = "<group>"; };
@@ -172,11 +218,13 @@
 		DEBDB1E7DB75028787521BD3 /* WakePhrase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WakePhrase.swift; sourceTree = "<group>"; };
 		E0AE31514F9D21E26F59690E /* DemoImportButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoImportButton.swift; sourceTree = "<group>"; };
 		E0C27358F24F078F5C52A271 /* ChatProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatProvider.swift; sourceTree = "<group>"; };
+		E4DF3696E32F73A09A5D061C /* CoreDeviceBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreDeviceBridge.swift; sourceTree = "<group>"; };
 		E92D25ACC26723E7E733CF51 /* PhoneCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneCommand.swift; sourceTree = "<group>"; };
 		E944A24678CB616EC33FF011 /* WatchLearnView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLearnView.swift; sourceTree = "<group>"; };
 		EDED7B2E70F0166B21F6451A /* ProviderSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderSettings.swift; sourceTree = "<group>"; };
 		F219BFD214FAE438359C7F59 /* RunnerError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerError.swift; sourceTree = "<group>"; };
 		F21AC7BF9FE709152640DE09 /* LiveMic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveMic.swift; sourceTree = "<group>"; };
+		F3F046661651F59FB2D13D02 /* AgentAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentAction.swift; sourceTree = "<group>"; };
 		F7F5E9368E7A1C5E86A99D63 /* FeedEvidence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedEvidence.swift; sourceTree = "<group>"; };
 		F90E84D0C1240A14A9C3CA78 /* CalculatorSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatorSession.swift; sourceTree = "<group>"; };
 		FAD15CFB3541C8758866B131 /* AppKnowledge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppKnowledge.swift; sourceTree = "<group>"; };
@@ -185,11 +233,21 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		B6D34A85A598F53E844D825C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				99CC30731B106CDD4B9E5C9D /* NetworkExtension.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		EC53E8E87127E0B2A2DA2458 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				36938A6E9657A1731FAA0DD0 /* Accelerate.framework in Frameworks */,
+				BB1834CB2EE9E692DC116346 /* NetworkExtension.framework in Frameworks */,
+				4C0BC166D9E4EA468A53B3E6 /* MootCoreDevice.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -254,6 +312,19 @@
 			path = Driver;
 			sourceTree = "<group>";
 		};
+		33BBFC3C1BEBCC14D6523A65 /* Agent */ = {
+			isa = PBXGroup;
+			children = (
+				7BFF85CCFF5907921D28548B /* ActionFencer.swift */,
+				F3F046661651F59FB2D13D02 /* AgentAction.swift */,
+				A569C0EEB8693C48FFB0C3A0 /* AgentLoop.swift */,
+				129FF0CC6CDC924637B9E609 /* OperationLedger.swift */,
+				C561AD08182288471D43C201 /* PhoneDriver.swift */,
+				9EAC48A0A733632E85E811D6 /* VisionAutomationClient.swift */,
+			);
+			path = Agent;
+			sourceTree = "<group>";
+		};
 		34C6D2656E8702CE55BAEF12 /* moot-voice */ = {
 			isa = PBXGroup;
 			children = (
@@ -295,8 +366,18 @@
 			isa = PBXGroup;
 			children = (
 				B94579B6085F7CEE9FC3A8FF /* Accelerate.framework */,
+				8268E575CA34506BD39AC8DD /* MootCoreDevice.xcframework */,
+				81A154A35388FD030B23129C /* NetworkExtension.framework */,
 			);
 			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		9F35840922F096AA68AAA1CC /* TunnelExtension */ = {
+			isa = PBXGroup;
+			children = (
+				5585899AE438ABAB22CCEC88 /* PacketTunnelProvider.swift */,
+			);
+			path = TunnelExtension;
 			sourceTree = "<group>";
 		};
 		BB737E0432F48F9B6B331A7E /* ListeningWidget */ = {
@@ -305,6 +386,18 @@
 				BFAB7C7341A702FE6427E270 /* ListeningWidget.swift */,
 			);
 			path = ListeningWidget;
+			sourceTree = "<group>";
+		};
+		C5EE9085DEAF5049BAB15286 /* Tunnel */ = {
+			isa = PBXGroup;
+			children = (
+				6588B9396B62E69461D82EA3 /* LocalPacketRoute.swift */,
+				833873DC3364554FEFE8FE4D /* MootPacketTunnelProvider.swift */,
+				B1A25BE20B25D9565B2674AD /* MootTunnelController.swift */,
+				AECB2B10B7DA095B69391ACE /* TunnelConfiguration.swift */,
+				8B63E8C5FEB8B64288A32A5E /* VPNRouteCheck.swift */,
+			);
+			path = Tunnel;
 			sourceTree = "<group>";
 		};
 		DBCD2B46F1224DEE5943723D /* Developer */ = {
@@ -318,6 +411,7 @@
 		EB72FBC682B05E9E9671CCCF = {
 			isa = PBXGroup;
 			children = (
+				33BBFC3C1BEBCC14D6523A65 /* Agent */,
 				F2A6E5EBE702D662AC39528B /* App */,
 				1ADA04C0C51E650F326B786B /* Core */,
 				DBCD2B46F1224DEE5943723D /* Developer */,
@@ -329,6 +423,8 @@
 				1B9402CA103AC11421B771DB /* Pad */,
 				F353A8DDCEAEFB0FA8EA98C0 /* Pairing */,
 				0C4C3F385AC215EA1502DDE9 /* Transport */,
+				C5EE9085DEAF5049BAB15286 /* Tunnel */,
+				9F35840922F096AA68AAA1CC /* TunnelExtension */,
 				8F7DF7EE83D275F346C46EA2 /* Frameworks */,
 				F01CD9F542FA67D7BD2F1336 /* Products */,
 			);
@@ -341,6 +437,7 @@
 				6D9764D4DCF0EEE67888F8E8 /* MootDriver.xctest */,
 				18C346D2DF2146CB5BB93EB9 /* MootMobile.app */,
 				19C7B04F94E82DE71B6C5558 /* MootPad.app */,
+				CCFE9C1C4870678A7F3BE25F /* MootTunnel.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -353,6 +450,7 @@
 				CD61D31912C93811A024ECF5 /* AutomationProvider.swift */,
 				F90E84D0C1240A14A9C3CA78 /* CalculatorSession.swift */,
 				2D523E98AC0B2AF9F48BC289 /* ControlView.swift */,
+				E4DF3696E32F73A09A5D061C /* CoreDeviceBridge.swift */,
 				E0AE31514F9D21E26F59690E /* DemoImportButton.swift */,
 				1060B558119D79E04A27338B /* DevelopmentImport.swift */,
 				7575845C596BF92515C9D0E7 /* GestureCoach.swift */,
@@ -364,6 +462,8 @@
 				A06F77FAEA8853B57026C002 /* PhoneIntents.swift */,
 				EDED7B2E70F0166B21F6451A /* ProviderSettings.swift */,
 				9516A74C252C3EA1049C3EA2 /* ReadImage.swift */,
+				BB8814EE8BC2625FA90B6E1A /* StandaloneAgentSession.swift */,
+				5E4DAA1AD16FBBFE2D22D51D /* StandaloneControlView.swift */,
 				12C76EAB02CF11515C3A9217 /* TrialCredentialStore.swift */,
 				BB5EBC9A9F01BDDA74B31250 /* Voice.swift */,
 				E944A24678CB616EC33FF011 /* WatchLearnView.swift */,
@@ -399,6 +499,7 @@
 			);
 			dependencies = (
 				395A83C2AD68776FED30C4B2 /* PBXTargetDependency */,
+				597838EE96C00BB16BCB6D70 /* PBXTargetDependency */,
 			);
 			name = MootMobile;
 			packageProductDependencies = (
@@ -422,6 +523,24 @@
 			);
 			productName = ListeningWidget;
 			productReference = 8C8110483BE45043A9407410 /* ListeningWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		B2AD7A30C182E80292E7BB67 /* MootTunnel */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1470A4DDDE57274611DE2277 /* Build configuration list for PBXNativeTarget "MootTunnel" */;
+			buildPhases = (
+				02527F7BE70DB01F9466AAEA /* Sources */,
+				B6D34A85A598F53E844D825C /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MootTunnel;
+			packageProductDependencies = (
+			);
+			productName = MootTunnel;
+			productReference = CCFE9C1C4870678A7F3BE25F /* MootTunnel.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 		C483FC0343B753C7138694BD /* MootPad */ = {
@@ -474,6 +593,9 @@
 					79B0AE4C8D26FF0838233CC5 = {
 						ProvisioningStyle = Automatic;
 					};
+					B2AD7A30C182E80292E7BB67 = {
+						ProvisioningStyle = Automatic;
+					};
 					C483FC0343B753C7138694BD = {
 						ProvisioningStyle = Automatic;
 					};
@@ -498,6 +620,7 @@
 			projectRoot = "";
 			targets = (
 				1BAF1E08CC3534DFE1F14ECF /* MootMobile */,
+				B2AD7A30C182E80292E7BB67 /* MootTunnel */,
 				79B0AE4C8D26FF0838233CC5 /* ListeningWidget */,
 				C483FC0343B753C7138694BD /* MootPad */,
 				CC0B35CE8A5DE01EC6BD9C62 /* MootDriver */,
@@ -518,6 +641,17 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		02527F7BE70DB01F9466AAEA /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7B404389C1ED875948860C61 /* LocalPacketRoute.swift in Sources */,
+				6F7D1E4B3775AEA94EA24B73 /* MootPacketTunnelProvider.swift in Sources */,
+				BD0185B901AC10A8A72A60B5 /* PacketTunnelProvider.swift in Sources */,
+				5C1B19271761C43FB006A77B /* TunnelConfiguration.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		0AA26062104481F3F4E676A8 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -539,6 +673,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B91995ED9D9C9BD77E07E431 /* ActionFencer.swift in Sources */,
+				25B34BCB2B0CE789B8A4EE8E /* AgentAction.swift in Sources */,
+				CB1C719A8D8F3588D64605A8 /* AgentLoop.swift in Sources */,
 				DE95768167800F11DDE05050 /* AppKnowledge.swift in Sources */,
 				C3546F928F51F6D6CFBF9595 /* AppResearch.swift in Sources */,
 				2D0E3DE52EC4615627971AE1 /* Assistant.swift in Sources */,
@@ -546,6 +683,7 @@
 				3697688D1E1298E6297B375B /* CalculatorSession.swift in Sources */,
 				808C66D5745BE17BEEB6BDC0 /* ChatProvider.swift in Sources */,
 				EC7C4BB4DA7C1F6285654A8D /* ControlView.swift in Sources */,
+				FB4692F4A33367240A2C2DCC /* CoreDeviceBridge.swift in Sources */,
 				7798BB05BC5B6561EB9FF42D /* Decoder.cpp in Sources */,
 				6C6B676378549B3EE659D395 /* DemoFrames.swift in Sources */,
 				747D274A92DA269BCE438778 /* DemoImportButton.swift in Sources */,
@@ -563,16 +701,21 @@
 				89B4F9BC9411AD9F57E275FE /* LiveCommand.swift in Sources */,
 				BB2DA6525FD5D68C896775D3 /* LiveMic.swift in Sources */,
 				1B00D4528AABE49458CC71E2 /* LocalContacts.swift in Sources */,
+				22B51BF1DF9EFCB57C3F1F94 /* LocalPacketRoute.swift in Sources */,
 				EB927895B3A5C5ADAEAF2469 /* MacPairingLink.swift in Sources */,
 				635ACB7CAC5836E35E382C4C /* MacPairingView.swift in Sources */,
 				9E076656E37F0804832F9F0D /* MessageHandoff.swift in Sources */,
 				C0F94359401038791E8E35BE /* MootApp.swift in Sources */,
 				9E29389EA45B871CAEC98E7D /* MootCore.swift in Sources */,
+				D602D2AD6FF42777D23D51B8 /* MootPacketTunnelProvider.swift in Sources */,
+				F286C2BBABBE4D508C3434C5 /* MootTunnelController.swift in Sources */,
 				B17DE613C9AA9848B2B7C16F /* NativeGuide.swift in Sources */,
+				401C16B7F62F07AA34CB7B3D /* OperationLedger.swift in Sources */,
 				D7AF38AFA7F345170D3FDBBE /* PairingSession.swift in Sources */,
 				DBAC077CAB42E1CE7054551A /* PhoneAction.swift in Sources */,
 				883D13A2A2B3AC2BFAC35827 /* PhoneActions.swift in Sources */,
 				6E090516D224B23C2AE63B3E /* PhoneCommand.swift in Sources */,
+				76704FA3197E22B549EDB75B /* PhoneDriver.swift in Sources */,
 				6EC2896E622870B65DAE39C8 /* PhoneIntents.swift in Sources */,
 				70076643A2B6FFDED6275510 /* PhonePlan.swift in Sources */,
 				4E55162810AF7862D3C9667C /* ProfileTask.swift in Sources */,
@@ -587,8 +730,13 @@
 				F7B228B5093634416CFA1817 /* Speech.cpp in Sources */,
 				5F68A43F7EFA9BF1EA2A3E90 /* SpokenCommand.swift in Sources */,
 				9AD7005A7E0A1F06D6918425 /* SpokenDraft.swift in Sources */,
+				309E5A9096A9DFD362B5EBA9 /* StandaloneAgentSession.swift in Sources */,
+				8DE3479C497116054DD01511 /* StandaloneControlView.swift in Sources */,
 				D796806675E60973C138CBC4 /* Translation.swift in Sources */,
 				E4CE61BB195D71674935BF8F /* TrialCredentialStore.swift in Sources */,
+				E86C633D4271CAFDD1937D46 /* TunnelConfiguration.swift in Sources */,
+				D8378455A15954D56F121D7C /* VPNRouteCheck.swift in Sources */,
+				E1DC8ACB0B837ABD1AC471AB /* VisionAutomationClient.swift in Sources */,
 				0006DFA2BC0B4BF2A3F33919 /* Voice.swift in Sources */,
 				60409DDE839F6076B8D985C4 /* WakePhrase.swift in Sources */,
 				76B9C346CCB0DBD993112DAC /* WatchLearn.swift in Sources */,
@@ -623,6 +771,11 @@
 			target = 79B0AE4C8D26FF0838233CC5 /* ListeningWidget */;
 			targetProxy = 2817D7B641324EBBB63C5577 /* PBXContainerItemProxy */;
 		};
+		597838EE96C00BB16BCB6D70 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B2AD7A30C182E80292E7BB67 /* MootTunnel */;
+			targetProxy = D2879FED175044BD05EC1FD8 /* PBXContainerItemProxy */;
+		};
 		C6000983F3BE63F5DB2110B7 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 1BAF1E08CC3534DFE1F14ECF /* MootMobile */;
@@ -646,6 +799,26 @@
 				TEST_TARGET_NAME = MootMobile;
 			};
 			name = Debug;
+		};
+		2A3BC3156E682C0100F596E2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/MootTunnel.entitlements;
+				INFOPLIST_FILE = Config/MootTunnel.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.mootvoice.mobile.tunnel;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) MOOT_TUNNEL_EXTENSION";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
 		};
 		4AFDBD103E248174A306CF0F /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -717,7 +890,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = moot;
 				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CODE_SIGN_ENTITLEMENTS = Config/MootMobile.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../.build\"",
+				);
 				GCC_OPTIMIZATION_LEVEL = 3;
 				GCC_PREPROCESSOR_DEFINITIONS = "$(inherited) ACCELERATE_NEW_LAPACK=1";
 				INFOPLIST_FILE = Config/MootMobile.plist;
@@ -730,6 +908,26 @@
 				PRODUCT_BUNDLE_IDENTIFIER = org.mootvoice.mobile;
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = NativeWoof/WoofBridge.h;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		5D19E45748ED280B165BF5ED /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/MootTunnel.entitlements;
+				INFOPLIST_FILE = Config/MootTunnel.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.mootvoice.mobile.tunnel;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) MOOT_TUNNEL_EXTENSION";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -791,7 +989,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = moot;
 				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CODE_SIGN_ENTITLEMENTS = Config/MootMobile.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"../.build\"",
+				);
 				GCC_OPTIMIZATION_LEVEL = 3;
 				GCC_PREPROCESSOR_DEFINITIONS = "$(inherited) ACCELERATE_NEW_LAPACK=1";
 				INFOPLIST_FILE = Config/MootMobile.plist;
@@ -926,6 +1129,15 @@
 			buildConfigurations = (
 				8467CB2C616E10F6B2517518 /* Debug */,
 				68650B7D850DCBCA5BD56D3E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		1470A4DDDE57274611DE2277 /* Build configuration list for PBXNativeTarget "MootTunnel" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5D19E45748ED280B165BF5ED /* Debug */,
+				2A3BC3156E682C0100F596E2 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

@@ -5,6 +5,7 @@ import SwiftUI
 
 @MainActor final class Assistant: ObservableObject {
   private let phone = PhoneActions()
+  let standalone = StandaloneAgentSession()
   let calculator = CalculatorSession()
   let gestures = GestureCoach()
   @Published var learning = WatchLearn<LearnedStep>()
@@ -112,10 +113,10 @@ import SwiftUI
     guard !waitingForShortcut, let status = phone.handle(url) else { return }
     reply(status, read: false)
   }
-  @Published private(set) var directActions = AutomationProvider.read() != nil
+  @Published private(set) var directActions = AutomationProvider.readVisionKey() != nil
   func reloadActions() {
     cancel()
-    directActions = AutomationProvider.read() != nil
+    directActions = AutomationProvider.readVisionKey() != nil
   }
   private func planRequest(_ intent: PhonePlan) {
     guard Snapshot.canReadAloud(intent.prompt) else {
@@ -532,12 +533,20 @@ import SwiftUI
     guard voice.capturing, UIApplication.shared.isProtectedDataAvailable else { return }
     let normalized = ShortcutBinding.normalize(text)
     if ["stop listening","stop moot","stop","cancel"].contains(normalized) {
+      standalone.stopAgent(reason: "Stopped by voice.")
       stopHandsFree(); answer = "Stopped listening."; return
     }
     if ["pause","pause scrolling","stop scrolling"].contains(normalized) {
+      standalone.stopAgent(reason: "Paused by voice.")
       liveTask?.cancel(); answer = "Paused."; return
     }
     guard let words = WakePhrase.command(text) else { return }
+    if standalone.isReady && directActions {
+      standalone.run(goal: words) { [weak self] summary in
+        self?.reply(summary, read: true)
+      }
+      return
+    }
     guard let operation = LiveCommand.parse(words, current: liveApp) else {
       if !away {
         stopHandsFree()
@@ -776,6 +785,21 @@ import SwiftUI
       return
     }
     let command = Request.parse(text)
+    if standalone.isReady && directActions && !away && !supervised {
+      switch command {
+      case .stop, .slower, .faster, .speak, .add, .pause, .resume, .finish, .list, .replace, .append, .readNote, .share, .calendar:
+        break
+      default:
+        request = text
+        reply("Working on your iPhone…", read: false)
+        standalone.run(goal: text) { [weak self] summary in
+          guard let self else { return }
+          if self.away { self.calculatorResult = summary }
+          else { self.reply(summary, read: true) }
+        }
+        return
+      }
+    }
     if allowSendShortcut, !away, !supervised, let name = AppKnowledge.appName(text) {
       switch command {
       case .conversation, .guidance: study(name, announce:true); return
@@ -784,6 +808,7 @@ import SwiftUI
     }
     switch command {
     case .stop:
+      standalone.stopAgent(reason: "Stopped.")
       calculator.cancel()
       learning.stop()
       voice.cue(.stop)

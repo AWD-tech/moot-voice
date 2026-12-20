@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).agent.*</string>
+	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
@@ -34,11 +38,14 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_mootpair._tcp</string>
+		<string>_remotepairing-pairable-host._tcp</string>
+		<string>_remotepairing._tcp</string>
+		<string>_remotepairing-manual-pairing._tcp</string>
 	</array>
 	<key>NSContactsUsageDescription</key>
 	<string>Find the one contact and phone number you name for a Messages draft. You review the recipient and message before continuing.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Find your Mac on this network when you choose to pair.</string>
+	<string>Find your Mac or pair on-device CoreDevice control on this iPhone.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Choose Keep listening across apps to use voice commands until you stop or the session is interrupted. Audio is processed on this iPhone.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
@@ -46,6 +53,8 @@
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Transcribe requests on this device.</string>
 	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
@@ -55,6 +64,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>processing</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

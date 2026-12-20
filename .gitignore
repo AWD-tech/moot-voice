@@ -12,3 +12,4 @@ __pycache__/
 .env*
 /iphone/App/Woof/model.bin
 /iphone/App/Woof/model.partial
+/iphone/CoreDeviceRust/target/

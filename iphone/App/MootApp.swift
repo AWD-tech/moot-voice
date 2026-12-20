@@ -16,13 +16,19 @@ import SwiftUI
 struct Root: View {
   @StateObject private var peerLink = MacPairingLink()
   @ObservedObject var model: Assistant
+  @ObservedObject var standalone: StandaloneAgentSession
   @Environment(\.scenePhase) private var scene
   @State private var chosen: PhotosPickerItem?
   private var voice: Voice { model.voice }
+
+  init(model: Assistant) {
+    self.model = model
+    self.standalone = model.standalone
+  }
   var body: some View {
     TabView(selection: $model.selected) {
       NavigationStack {
-        Home(model: model, voice: voice)
+        Home(model: model, voice: voice, standalone: standalone)
           .navigationTitle("Moot").navigationBarTitleDisplayMode(.inline)
           .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -63,6 +69,9 @@ struct Root: View {
     #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst) && !targetEnvironment(simulator) && !MOOT_SMOKE
     .task {
       let arguments = ProcessInfo.processInfo.arguments
+      if arguments.contains("--standalone-selftest") {
+        await runStandaloneSelfTest()
+      }
       if arguments.contains("--clock-gesture-check") { await model.gestures.checkClock(model.calculator) }
       if let i = arguments.firstIndex(of: "--moot-tailnet"), arguments.indices.contains(i + 1),
          let peer = TailnetAddress(arguments[i + 1]) {
@@ -110,6 +119,7 @@ struct Root: View {
     ) { _ in
       peerLink.pause()
       ShortcutInbox.clear()
+      model.standalone.handleDeviceLocked()
       model.protect()
     }
     .onDisappear { ShortcutInbox.clear() }
@@ -147,6 +157,16 @@ struct Root: View {
             result == .saved ? "Calendar reported a save." : "Calendar draft closed.", read: false)
         }.interactiveDismissDisabled()
       }
+    }
+    .sheet(item: Binding(
+      get: { standalone.pendingApproval },
+      set: { if $0 == nil { standalone.denyPending() } }
+    )) { pending in
+      AgentApprovalSheet(
+        pending: pending,
+        onApprove: { standalone.approvePending() },
+        onDeny: { standalone.denyPending() }
+      )
     }
     .sheet(item: $model.offer, onDismiss: { model.didCloseReview() }) { item in
       NavigationStack {
@@ -190,6 +210,54 @@ struct Root: View {
       model.send(text, spoken: false, allowSendShortcut: false)
     }
   }
+
+  #if DEBUG && os(iOS) && !targetEnvironment(macCatalyst) && !targetEnvironment(simulator) && !MOOT_SMOKE
+  private func runStandaloneSelfTest() async {
+    print("[SELFTEST] nativeLinked=\(CoreDevicePhoneDriver.isNativeLinked)")
+    await standalone.refreshState()
+    print("[SELFTEST] tunnelState=\(standalone.tunnel.state)")
+    let route = VPNRouteCheck.status(for: .standard)
+    print("[SELFTEST] vpnRoute=\(route)")
+    let saved = CoreDevicePairingStore.load()
+    print("[SELFTEST] paired=\(saved != nil) peer=\(saved?.peerID ?? "none")")
+    print("[SELFTEST] visionKeyConfigured=\(AutomationProvider.readVisionKey() != nil) model=\(AutomationProvider.visionConfig().model)")
+    guard let saved else {
+      if !standalone.tunnel.state.isConnected {
+        print("[SELFTEST] connecting existing tunnel profile...")
+        await standalone.connectTunnel()
+        print("[SELFTEST] tunnelStateAfter=\(standalone.tunnel.state) vpnRouteAfter=\(VPNRouteCheck.status(for: .standard))")
+      }
+      do {
+        let receipt = try await standalone.driver.startPairing(hostName: "Moot")
+        print("[SELFTEST] pairStart OK id=\(receipt.identifier) port=\(receipt.port) txtKeys=\(receipt.txt.map(\.0))")
+        await standalone.driver.cancelPairing()
+      } catch {
+        print("[SELFTEST] pairStart ERROR \(error.localizedDescription)")
+      }
+      print("[SELFTEST] DONE (ready for 1-time 6-digit Developer Mode pairing in Phone tab)")
+      return
+    }
+    if !standalone.tunnel.state.isConnected {
+      print("[SELFTEST] connecting tunnel...")
+      await standalone.connectTunnel()
+      print("[SELFTEST] tunnelStateAfter=\(standalone.tunnel.state) vpnRouteAfter=\(VPNRouteCheck.status(for: .standard))")
+    }
+    do {
+      print("[SELFTEST] connecting CoreDevice at 10.7.0.1:49152...")
+      try await standalone.driver.connect(plistBase64: saved.plistBase64, configuration: .standard)
+      let f1 = try await standalone.driver.captureFrame()
+      print("[SELFTEST] capture1 OK \(f1.width)x\(f1.height) bytes=\(f1.pngData.count) hash=\(f1.contentHash.prefix(12))")
+      try await standalone.driver.openApp(bundleID: "com.apple.calculator")
+      try? await Task.sleep(for: .milliseconds(900))
+      let f2 = try await standalone.driver.captureFrame()
+      print("[SELFTEST] openApp(Calculator) + capture2 OK \(f2.width)x\(f2.height) changed=\(f1.contentHash != f2.contentHash)")
+      await standalone.driver.releaseAll()
+      print("[SELFTEST] PASS")
+    } catch {
+      print("[SELFTEST] ERROR \(error.localizedDescription)")
+    }
+  }
+  #endif
 }
 
 enum SocialExamples {
@@ -203,6 +271,7 @@ enum SocialExamples {
 struct Home: View {
   @ObservedObject var model: Assistant
   @ObservedObject var voice: Voice
+  @ObservedObject var standalone: StandaloneAgentSession
   @State private var showRecordingInfo = false
   @FocusState var keyboard: Bool
   @Environment(\.colorScheme) private var color
@@ -212,6 +281,7 @@ struct Home: View {
     if let speaker = voice.speakingVoice {
       return voice.preparingSpeech ? "Preparing · \(speaker.rawValue)" : "Speaking · \(speaker.rawValue)"
     }
+    if standalone.isRunning { return standalone.agentStatus.displayLine }
     if model.busy { return "Working" }
     return "Ready"
   }
@@ -257,7 +327,7 @@ struct Home: View {
                 .font(.footnote).foregroundStyle(.secondary)
             }
           }
-          if voice.speaking || voice.listening || model.busy || model.waitingForShortcut {
+          if voice.speaking || voice.listening || model.busy || model.waitingForShortcut || standalone.isRunning {
             Button("Stop", systemImage: "stop.fill") { model.send("stop") }
               .controlSize(.large).buttonStyle(.bordered).accessibilityIdentifier("stop")
           }

@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 sdk=$(xcrun --sdk macosx --show-sdk-path)
-extra=(Lab/*.swift Developer/*.swift)
+extra=(Lab/*.swift Developer/*.swift Tunnel/*.swift Agent/*.swift)
 mkdir -p ../.build/smoke-home
 out="../.build/smoke-${1:-mobile}"
 Scripts/woof-swiftc macosx "$sdk" arm64-apple-ios18.0-macabi -swift-version 5 -parse-as-library -j 2 \
